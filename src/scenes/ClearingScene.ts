@@ -616,9 +616,12 @@ export class ClearingScene implements Scene {
       const nextX = this.player.x + dx * baseSpeed * dt;
       const nextY = this.player.y + dy * baseSpeed * dt;
 
-      if (this.interior !== 'none') {
-        this.player.x = Math.max(290, Math.min(990, nextX));
-        this.player.y = Math.max(330, Math.min(600, nextY));
+      if (this.interior === 'tent') {
+        this.player.x = Math.max(430, Math.min(850, nextX));
+        this.player.y = Math.max(350, Math.min(540, nextY));
+      } else if (this.interior === 'boot') {
+        this.player.x = Math.max(310, Math.min(970, nextX));
+        this.player.y = Math.max(330, Math.min(590, nextY));
       } else {
         // Solid scenery (oak trunk, lake water, Claud's boot) blocks walking, but
         // Maple Leaf can soar right over it. Slide along obstacles axis by axis.
@@ -835,20 +838,20 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    // Near exit flap at bottom center (640, 595)
-    if (Math.hypot(this.player.x - 640, this.player.y - 595) < 75) {
+    // Near exit flap at bottom center (640, 540)
+    if (Math.hypot(this.player.x - 640, this.player.y - 540) < 70) {
       this.exitInterior();
       return;
     }
 
-    // Near placed Sleeping Bag (460, 445)
-    if (this.sleepingBagPlaced && Math.hypot(this.player.x - 460, this.player.y - 445) < 125) {
+    // Near placed Sleeping Bag (525, 425)
+    if (this.sleepingBagPlaced && Math.hypot(this.player.x - 525, this.player.y - 425) < 110) {
       this.sleepInBag();
       return;
     }
 
-    // Near placed Storage Box (820, 435)
-    if (this.storageBoxPlaced && Math.hypot(this.player.x - 820, this.player.y - 435) < 125) {
+    // Near placed Storage Box (755, 420)
+    if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) {
       this.hud.activeStorage = this.storageInventory;
       return;
     }
@@ -887,7 +890,7 @@ export class ClearingScene implements Scene {
       this.metClaud = true;
     }
     this.player.x = 640;
-    this.player.y = 485;
+    this.player.y = which === 'tent' ? 455 : 485;
     this.player.facingLeft = false;
     this.app.audio.playLeafStep();
     this.showToast(
@@ -1042,9 +1045,9 @@ export class ClearingScene implements Scene {
       const activeSlot = this.inventory.getActiveSlot();
       if (activeSlot && activeSlot.id === 'sleeping_bag') return 'Press [E] to unroll Sleeping Bag inside your tent';
       if (activeSlot && activeSlot.id === 'storage_box') return 'Press [E] to place Storage Box inside your tent';
-      if (Math.hypot(this.player.x - 640, this.player.y - 595) < 75) return 'Press [E] or [Esc] to step outside';
-      if (this.sleepingBagPlaced && Math.hypot(this.player.x - 460, this.player.y - 445) < 125) return 'Press [E] to sleep in your Sleeping Bag until morning';
-      if (this.storageBoxPlaced && Math.hypot(this.player.x - 820, this.player.y - 435) < 125) return 'Press [E] to open Storage Box (5 slots)';
+      if (Math.hypot(this.player.x - 640, this.player.y - 540) < 70) return 'Press [E] or [Esc] to step outside';
+      if (this.sleepingBagPlaced && Math.hypot(this.player.x - 525, this.player.y - 425) < 110) return 'Press [E] to sleep in your Sleeping Bag until morning';
+      if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) return 'Press [E] to open Storage Box (5 slots)';
       return 'Inside Leaf-and-Stick Tent  •  Walk to the flap [E] to exit';
     }
     if (this.interior === 'boot') {
@@ -1281,15 +1284,15 @@ export class ClearingScene implements Scene {
         const bagTex = this.app.getTexture('sleeping_bag');
         if (bagTex) {
           drawList.push({
-            ySort: 445,
+            ySort: 425,
             draw: () => {
-              const dh = 128;
+              const dh = 108;
               const dw = (bagTex.width / bagTex.height) * dh;
               ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
               ctx.beginPath();
-              ctx.ellipse(460, 442, 72, 22, 0, 0, Math.PI * 2);
+              ctx.ellipse(525, 422, 62, 19, 0, 0, Math.PI * 2);
               ctx.fill();
-              ctx.drawImage(bagTex, 460 - dw / 2, 445 - dh + 14, dw, dh);
+              ctx.drawImage(bagTex, 525 - dw / 2, 425 - dh + 12, dw, dh);
             }
           });
         }
@@ -1298,15 +1301,15 @@ export class ClearingScene implements Scene {
         const boxTex = this.app.getTexture('storage_box');
         if (boxTex) {
           drawList.push({
-            ySort: 435,
+            ySort: 420,
             draw: () => {
-              const dh = 112;
+              const dh = 92;
               const dw = (boxTex.width / boxTex.height) * dh;
               ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
               ctx.beginPath();
-              ctx.ellipse(820, 432, 60, 18, 0, 0, Math.PI * 2);
+              ctx.ellipse(755, 417, 50, 15, 0, 0, Math.PI * 2);
               ctx.fill();
-              ctx.drawImage(boxTex, 820 - dw / 2, 435 - dh + 10, dw, dh);
+              ctx.drawImage(boxTex, 755 - dw / 2, 420 - dh + 8, dw, dh);
             }
           });
         }
@@ -1345,13 +1348,15 @@ export class ClearingScene implements Scene {
     for (const item of drawList) item.draw();
 
     // Context badge inside interior
-    if (Math.hypot(this.player.x - 640, this.player.y - 595) < 75) {
-      this.renderInteractBadge(ctx, 640, 565, '[E] Exit');
+    const exitY = this.interior === 'tent' ? 540 : 595;
+    const exitR = this.interior === 'tent' ? 70 : 75;
+    if (Math.hypot(this.player.x - 640, this.player.y - exitY) < exitR) {
+      this.renderInteractBadge(ctx, 640, exitY - 22, '[E] Exit');
     } else if (this.interior === 'tent') {
-      if (this.sleepingBagPlaced && Math.hypot(this.player.x - 460, this.player.y - 445) < 125) {
-        this.renderInteractBadge(ctx, 460, 325, '[E] Sleep');
-      } else if (this.storageBoxPlaced && Math.hypot(this.player.x - 820, this.player.y - 435) < 125) {
-        this.renderInteractBadge(ctx, 820, 325, '[E] Open Box');
+      if (this.sleepingBagPlaced && Math.hypot(this.player.x - 525, this.player.y - 425) < 110) {
+        this.renderInteractBadge(ctx, 525, 320, '[E] Sleep');
+      } else if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) {
+        this.renderInteractBadge(ctx, 755, 320, '[E] Open Box');
       }
     } else if (this.interior === 'boot' && Math.hypot(this.player.x - 540, this.player.y - 440) < 155) {
       this.renderInteractBadge(ctx, 540, 290, '[E] Talk');
