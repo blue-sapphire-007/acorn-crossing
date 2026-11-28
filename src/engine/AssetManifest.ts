@@ -34,11 +34,20 @@ export const ASSET_MANIFEST: AssetDefinition[] = [
   { key: 'map_compass', url: './assets/map_compass.png' },
   { key: 'map_lake', url: './assets/map_lake.png' },
 
-  // Fellow acorn adventurers
+  // Fellow acorn adventurers & village neighbors
   { key: 'npc_claud', url: './assets/npc_claud.png' },
+  { key: 'npc_florin', url: './assets/npc_florin.png' },
+  { key: 'npc_chrysanthemum', url: './assets/npc_chrysanthemum.png' },
+  { key: 'npc_cliff', url: './assets/npc_cliff.png' },
   { key: 'npc_sweetpea', url: './assets/npc_sweetpea.png' },
+  { key: 'npc_poppyseed', url: './assets/npc_poppyseed.png' },
+  { key: 'npc_chestnut', url: './assets/npc_chestnut.png' },
+  { key: 'npc_thorne', url: './assets/npc_thorne.png' },
+  { key: 'npc_cicada', url: './assets/npc_cicada.png' },
+  { key: 'npc_twig', url: './assets/npc_twig.png' },
   { key: 'sweetpea_wagon', url: './assets/sweetpea_wagon.png' },
   { key: 'post_sign', url: './assets/post_sign.png' },
+  { key: 'pet_mouse', url: './assets/pet_mouse.png' },
 
   // Chapter 1 materials & crafted items
   { key: 'grass_tuft', url: './assets/grass_tuft.png' },
@@ -55,12 +64,14 @@ export const ASSET_MANIFEST: AssetDefinition[] = [
   { key: 'boot_interior_bg', url: './assets/boot_interior_bg.jpg' },
   { key: 'house_interior_bg', url: './assets/house_interior_bg.jpg' },
 
-  // Chapter 2 & 3 tools, furniture, and structures
+  // Chapter 2 & 3 tools, furniture, clothes, cooking, and structures
   { key: 'flimsy_axe', url: './assets/flimsy_axe.png' },
   { key: 'flimsy_shovel', url: './assets/flimsy_shovel.png' },
   { key: 'flimsy_door', url: './assets/flimsy_door.png' },
   { key: 'campfire', url: './assets/campfire.png' },
   { key: 'grilled_mushroom', url: './assets/grilled_mushroom.png' },
   { key: 'big_box', url: './assets/big_box.png' },
-  { key: 'mailbox', url: './assets/mailbox.png' }
+  { key: 'mailbox', url: './assets/mailbox.png' },
+  { key: 'warm_cloak', url: './assets/warm_cloak.png' },
+  { key: 'berry_stew', url: './assets/berry_stew.png' }
 ];

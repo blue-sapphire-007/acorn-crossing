@@ -1,5 +1,7 @@
 import type { GameApp } from '../engine/GameApp.ts';
 import type { CollageMap, CollageMapState } from './CollageMap.ts';
+import { VILLAGERS } from '../world/Villagers.ts';
+import type { VillagerId } from '../world/Villagers.ts';
 
 export type NotebookTab = 'map' | 'people' | 'pets' | 'money';
 
@@ -7,6 +9,9 @@ export interface NotebookState {
   coins: number;
   metClaud: boolean;
   visitedBoot: boolean;
+  metVillagers: Set<VillagerId>;
+  activeVillagers: Set<VillagerId>;
+  hasPetMouse: boolean;
   birdHealth: number;
   birdMaxHealth: number;
   birdEnergy: number;
@@ -29,6 +34,7 @@ const HAND_FONT = '"Segoe Print", "Bradley Hand", "Comic Sans MS", "Chalkboard S
 export class NotebookModal {
   public open = false;
   public activeTab: NotebookTab = 'people';
+  public peoplePage: 0 | 1 = 0;
   private readonly app: GameApp;
   private readonly map: CollageMap;
 
@@ -39,6 +45,8 @@ export class NotebookModal {
     { tab: 'map', label: 'Map [M]', x: 746, y: 38, w: 155, h: 42 }
   ];
   private readonly closeRect = { x: 1005, y: 40, w: 36, h: 36 };
+  private readonly prevPageRect = { x: 240, y: 598, w: 130, h: 34 };
+  private readonly nextPageRect = { x: 910, y: 598, w: 130, h: 34 };
 
   constructor(app: GameApp, map: CollageMap) {
     this.app = app;
@@ -65,17 +73,31 @@ export class NotebookModal {
     this.map.open = false;
   }
 
+  private inRect(px: number, py: number, r: { x: number; y: number; w: number; h: number }): boolean {
+    return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+  }
+
   public handleClick(px: number, py: number): boolean {
     if (!this.open) return false;
-    if (px >= this.closeRect.x && px <= this.closeRect.x + this.closeRect.w && py >= this.closeRect.y && py <= this.closeRect.y + this.closeRect.h) {
+    if (this.inRect(px, py, this.closeRect)) {
       this.close();
       return true;
     }
     for (const t of this.tabRects) {
-      if (px >= t.x && px <= t.x + t.w && py >= t.y && py <= t.y + t.h) {
+      if (this.inRect(px, py, t)) {
         this.activeTab = t.tab;
         this.map.open = t.tab === 'map';
         if (this.map.open) this.map.markDirty();
+        return true;
+      }
+    }
+    if (this.activeTab === 'people') {
+      if (this.peoplePage === 1 && this.inRect(px, py, this.prevPageRect)) {
+        this.peoplePage = 0;
+        return true;
+      }
+      if (this.peoplePage === 0 && this.inRect(px, py, this.nextPageRect)) {
+        this.peoplePage = 1;
         return true;
       }
     }
@@ -183,47 +205,189 @@ export class NotebookModal {
   }
 
   private renderPeople(ctx: CanvasRenderingContext2D, bx: number, by: number, s: NotebookState): void {
-    // Left page: Our Hero
+    const metCount = s.metVillagers.size;
     ctx.fillStyle = '#2b1a0e';
-    ctx.font = `700 24px ${HAND_FONT}`;
+    ctx.font = `700 22px ${HAND_FONT}`;
     ctx.textAlign = 'left';
-    ctx.fillText("Who I've Met", bx + 34, by + 48);
+    ctx.fillText(`Village Directory (${metCount}/${VILLAGERS.length} Met)`, bx + 28, by + 40);
 
-    this.drawEntryCard(ctx, bx + 32, by + 76, 375, 195, 'acorn_idle', 'Acorn Explorer (You)', [
-      'From Valley Oak Metropolis.',
-      'Dreaming of becoming a great',
-      'adventurer like Grandfather.'
-    ]);
+    ctx.fillStyle = '#6b4d2b';
+    ctx.font = `700 14px ${HAND_FONT}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(`Page ${this.peoplePage + 1} of 2`, bx + 840, by + 38);
 
-    // Right page: Claud
-    if (s.metClaud) {
-      this.drawEntryCard(ctx, bx + 462, by + 76, 375, 225, 'npc_claud', 'Claud — Old Craftsman', [
-        'Lives in a cosy rubber boot in the',
-        'south-west woods. Used to be an',
-        'adventurer; knows many recipes.',
-        s.visitedBoot ? '✓ Visited inside his rubber boot.' : '• Knock on his boot door to visit.'
-      ]);
-    } else {
-      ctx.fillStyle = '#e7d5b0';
-      ctx.strokeStyle = '#8b683c';
-      ctx.lineWidth = 1.8;
-      ctx.setLineDash([6, 5]);
-      ctx.beginPath();
-      ctx.roundRect(bx + 462, by + 76, 375, 195, 10);
-      ctx.fill();
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#6b4d2b';
-      ctx.font = `700 18px ${HAND_FONT}`;
-      ctx.fillText('??? — Someone in the Woods', bx + 486, by + 132);
-      ctx.font = `14px ${HAND_FONT}`;
-      ctx.fillText('Explore the south-west woods to meet', bx + 486, by + 170);
-      ctx.fillText('fellow acorn folk.', bx + 486, by + 194);
+    type PeopleCard = {
+      unlocked: boolean;
+      texKey: string;
+      title: string;
+      lines: string[];
+      mysteryTitle: string;
+      mysteryHint: string[];
+    };
+
+    const allCards: PeopleCard[] = [
+      {
+        unlocked: true,
+        texKey: 'acorn_idle',
+        title: 'Acorn Explorer (You)',
+        lines: [
+          'From Valley Oak Metropolis.',
+          'Dreaming of adventure and building',
+          'a cozy woodland village!'
+        ],
+        mysteryTitle: '',
+        mysteryHint: []
+      },
+      ...VILLAGERS.map((v): PeopleCard => {
+        const isMet = v.id === 'claud' ? s.metClaud || s.metVillagers.has('claud') : s.metVillagers.has(v.id);
+        const isHere = s.activeVillagers.has(v.id);
+        const hint =
+          v.id === 'claud'
+            ? ['Explore the south-west woods', 'to meet Claud at his rubber boot.']
+            : v.arrivalWave === 'chapter2'
+              ? isHere
+                ? ['Now living in your clearing!', 'Walk over and press [E] to meet.']
+                : ['Moves to your village during', 'Chapter 2 (Winter).']
+              : v.arrivalWave === 'sweetpea'
+                ? isHere
+                  ? ["Visiting Sweetpea's Traveling Post!", 'Head east to trade & meet her.']
+                  : ['Visits weekly once 3+ villagers', 'settle in your clearing.']
+                : isHere
+                  ? ['Now living in your village!', 'Explore your clearing to meet.']
+                  : ["Moves to your village after", "Sweetpea's first visit."];
+        return {
+          unlocked: isMet,
+          texKey: v.textureKey,
+          title: `${v.name} — ${v.role}`,
+          lines:
+            v.id === 'claud'
+              ? [
+                  ...v.bioLines.slice(0, 2),
+                  s.visitedBoot ? '✓ Visited inside his rubber boot.' : '• Knock on his boot door to visit.'
+                ]
+              : v.bioLines,
+          mysteryTitle: isHere ? `??? — ${v.role} (In Village!)` : `??? — Future Villager`,
+          mysteryHint: hint
+        };
+      })
+    ];
+
+    // Page 0: cards 0..5 (3 left, 3 right); Page 1: cards 6..10 (3 left, 2 right)
+    const startIdx = this.peoplePage === 0 ? 0 : 6;
+    const pageCards = allCards.slice(startIdx, startIdx + 6);
+    const cardW = 392;
+    const cardH = 134;
+    const gapY = 14;
+    const topY = by + 62;
+
+    pageCards.forEach((card, i) => {
+      const col = i < 3 ? 0 : 1;
+      const row = i % 3;
+      const cx = col === 0 ? bx + 24 : bx + 454;
+      const cy = topY + row * (cardH + gapY);
+      if (card.unlocked) {
+        this.drawCompactEntryCard(ctx, cx, cy, cardW, cardH, card.texKey, card.title, card.lines);
+      } else {
+        this.drawMysteryCard(ctx, cx, cy, cardW, cardH, card.mysteryTitle, card.mysteryHint);
+      }
+    });
+
+    // Pagination buttons
+    if (this.peoplePage === 1) {
+      this.drawPageButton(ctx, this.prevPageRect, '◀ Page 1');
+    }
+    if (this.peoplePage === 0) {
+      this.drawPageButton(ctx, this.nextPageRect, 'Page 2 ▶');
+    }
+  }
+
+  private drawPageButton(ctx: CanvasRenderingContext2D, r: { x: number; y: number; w: number; h: number }, label: string): void {
+    ctx.save();
+    ctx.fillStyle = '#dec498';
+    ctx.strokeStyle = '#3a2412';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(r.x, r.y, r.w, r.h, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = `700 14px ${HAND_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
+    ctx.restore();
+  }
+
+  private drawMysteryCard(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    title: string,
+    lines: string[]
+  ): void {
+    ctx.save();
+    ctx.fillStyle = '#e7d5b0';
+    ctx.strokeStyle = '#8b683c';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#6b4d2b';
+    ctx.font = `700 15.5px ${HAND_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(title, x + 20, y + 36);
+    ctx.font = `13px ${HAND_FONT}`;
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], x + 20, y + 66 + i * 22);
+    }
+    ctx.restore();
+  }
+
+  private drawCompactEntryCard(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    texKey: string,
+    title: string,
+    lines: string[]
+  ): void {
+    ctx.save();
+    ctx.fillStyle = '#ebd9b5';
+    ctx.strokeStyle = '#3a2412';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    const tex = this.app.getTexture(texKey);
+    if (tex && tex.height > 0) {
+      const maxH = h - 22;
+      const maxW = 74;
+      const scale = Math.min(maxW / tex.width, maxH / tex.height);
+      const tw = tex.width * scale;
+      const th = tex.height * scale;
+      ctx.drawImage(tex, x + 12 + (maxW - tw) / 2, y + (h - th) / 2, tw, th);
     }
 
-    ctx.fillStyle = '#735330';
-    ctx.font = `italic 14px ${HAND_FONT}`;
-    ctx.fillText('More travellers & villagers will appear in later seasons…', bx + 462, by + 350);
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = `700 15px ${HAND_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(title, x + 96, y + 28);
+
+    ctx.fillStyle = '#4a3118';
+    ctx.font = `12.5px ${HAND_FONT}`;
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], x + 96, y + 54 + i * 22);
+    }
+    ctx.restore();
   }
 
   private renderPets(ctx: CanvasRenderingContext2D, bx: number, by: number, s: NotebookState): void {
@@ -239,21 +403,31 @@ export class NotebookModal {
       'Loves Golden Grass Seeds [F].'
     ]);
 
-    ctx.fillStyle = '#e7d5b0';
-    ctx.strokeStyle = '#8b683c';
-    ctx.lineWidth = 1.8;
-    ctx.setLineDash([6, 5]);
-    ctx.beginPath();
-    ctx.roundRect(bx + 462, by + 78, 375, 195, 10);
-    ctx.fill();
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = '#6b4d2b';
-    ctx.font = `700 17px ${HAND_FONT}`;
-    ctx.fillText('Wild Mice (Spring & Summer)', bx + 486, by + 132);
-    ctx.font = `14px ${HAND_FONT}`;
-    ctx.fillText('Feed & pet woodland mice in warmer', bx + 486, by + 168);
-    ctx.fillText('seasons so they stay year-round!', bx + 486, by + 192);
+    if (s.hasPetMouse) {
+      this.drawEntryCard(ctx, bx + 462, by + 78, 375, 220, 'pet_mouse', 'Pip (Tamed Woodland Mouse)', [
+        'Adopted from animal tamer Cliff!',
+        'Follows you across the clearing',
+        'wearing a tiny red knit scarf.',
+        '✓ Stays with you year-round!'
+      ]);
+    } else {
+      ctx.fillStyle = '#e7d5b0';
+      ctx.strokeStyle = '#8b683c';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.roundRect(bx + 462, by + 78, 375, 195, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#6b4d2b';
+      ctx.font = `700 17px ${HAND_FONT}`;
+      ctx.fillText('Tamed Mouse (Trade with Cliff)', bx + 486, by + 130);
+      ctx.font = `14px ${HAND_FONT}`;
+      ctx.fillText('Meet Cliff the animal tamer in', bx + 486, by + 166);
+      ctx.fillText('Chapter 2 and trade 5 Berries +', bx + 486, by + 190);
+      ctx.fillText('5 Seeds to adopt Pip the Mouse!', bx + 486, by + 214);
+    }
   }
 
   private renderMoney(ctx: CanvasRenderingContext2D, bx: number, by: number, s: NotebookState): void {
@@ -297,8 +471,9 @@ export class NotebookModal {
     ctx.font = `15px ${HAND_FONT}`;
     ctx.fillStyle = '#4a3118';
     ctx.fillText('• Starting allowance from home: +30g', bx + 462, by + 140);
-    ctx.fillText('• Save coins for travelling merchants', bx + 462, by + 175);
-    ctx.fillText('  and village supplies in later chapters.', bx + 462, by + 200);
+    ctx.fillText("• Trade with Sweetpea's Traveling Post", bx + 462, by + 175);
+    ctx.fillText('  east of your clearing to buy & sell!', bx + 462, by + 200);
+    ctx.fillText('• Cliff also trades pets for snacks!', bx + 462, by + 235);
   }
 
   private drawEntryCard(
@@ -320,10 +495,13 @@ export class NotebookModal {
     ctx.stroke();
 
     const tex = this.app.getTexture(texKey);
-    if (tex) {
-      const th = 94;
-      const tw = (tex.width / tex.height) * th;
-      ctx.drawImage(tex, x + 18, y + 18, tw, th);
+    if (tex && tex.height > 0) {
+      const maxH = 92;
+      const maxW = 86;
+      const sc = Math.min(maxW / tex.width, maxH / tex.height);
+      const tw = tex.width * sc;
+      const th = tex.height * sc;
+      ctx.drawImage(tex, x + 16 + (maxW - tw) / 2, y + 20 + (maxH - th) / 2, tw, th);
     }
 
     ctx.fillStyle = '#2b1a0e';

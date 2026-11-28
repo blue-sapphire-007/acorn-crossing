@@ -18,7 +18,9 @@ export type ItemId =
   | 'flimsy_door'
   | 'big_box'
   | 'campfire'
-  | 'grilled_mushroom';
+  | 'grilled_mushroom'
+  | 'warm_cloak'
+  | 'berry_stew';
 
 export interface ItemDef {
   id: ItemId;
@@ -181,6 +183,22 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     textureKey: 'grilled_mushroom',
     maxStack: 30,
     actionHint: 'Press [R] or click Use to eat (+45 Hunger, +22 Health)'
+  },
+  warm_cloak: {
+    id: 'warm_cloak',
+    name: 'Warm Crimson Cloak',
+    description: 'Fur-trimmed winter cloak designed by Mistress Thorne & Lady Cicada. Keeps Acorn warm in snow!',
+    textureKey: 'warm_cloak',
+    maxStack: 1,
+    actionHint: 'Carry in your satchel to stay completely warm during snowy winters!'
+  },
+  berry_stew: {
+    id: 'berry_stew',
+    name: "Twig's Berry Stew",
+    description: "Steaming bowl of Chef Twig's herb & berry stew (+60 Hunger, +35 Health).",
+    textureKey: 'berry_stew',
+    maxStack: 30,
+    actionHint: 'Press [R] or click Use to eat (+60 Hunger, +35 Health)'
   }
 };
 

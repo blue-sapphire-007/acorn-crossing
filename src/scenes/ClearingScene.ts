@@ -4,8 +4,8 @@ import { InventorySystem, ITEMS } from '../systems/InventorySystem.ts';
 import type { BagSlot, ItemId } from '../systems/InventorySystem.ts';
 import { CraftingSystem, PHASE1_RECIPES, PHASE2_RECIPES } from '../systems/CraftingSystem.ts';
 import type { CraftingRecipe } from '../systems/CraftingSystem.ts';
-import { StorybookHUD } from '../ui/StorybookHUD.ts';
-import type { PlaceableItemId } from '../ui/StorybookHUD.ts';
+import { StorybookHUD, getSellPrice } from '../ui/StorybookHUD.ts';
+import type { PlaceableItemId, ShopOffer } from '../ui/StorybookHUD.ts';
 import { FogOfWar } from '../systems/FogOfWar.ts';
 import { CollageMap } from '../ui/CollageMap.ts';
 import { NotebookModal } from '../ui/NotebookModal.ts';
@@ -13,6 +13,8 @@ import { TimeSystem } from '../systems/TimeSystem.ts';
 import type { Season } from '../systems/TimeSystem.ts';
 import { WORLD_W, WORLD_H, CELL_W, CELL_H, LANDMARKS, POINTS, WorldBackground, isWalkable, pointInBlocker, generateZoneSpawns, seededRandom } from '../world/WorldLayout.ts';
 import type { Blocker } from '../world/WorldLayout.ts';
+import { VILLAGERS, VILLAGER_BY_ID } from '../world/Villagers.ts';
+import type { VillagerId } from '../world/Villagers.ts';
 
 interface WorldProp {
   id: string;
@@ -298,7 +300,20 @@ export class ClearingScene implements Scene {
   private claudSpringTalked: boolean = false;
   private mailboxPlaced: boolean = false;
 
-  /** Story progression flags. Sweetpea arrives in Chapter 3: Spring (or ?sweetpea=1). */
+  // Village NPCs & Companion Pet state (from character design sheets)
+  private activeVillagers: Set<VillagerId> = new Set(['claud']);
+  private metVillagers: Set<VillagerId> = new Set();
+  private villagerDialogueIdx: Map<VillagerId, number> = new Map();
+  private villagerGiftedToday: Set<VillagerId> = new Set();
+  private chapter2FamilyArrived: boolean = false;
+  private metSweetpea: boolean = false;
+  private postSweetpeaArrived: boolean = false;
+  private twigRecipeUnlocked: boolean = false;
+  private thorneRecipeUnlocked: boolean = false;
+  private hasPetMouse: boolean = false;
+  private petMouse = { x: POINTS.playerStart.x - 42, y: POINTS.playerStart.y + 18, facing: 1 as 1 | -1, hopPhase: 0 };
+
+  /** Story progression flags. Sweetpea arrives once 3+ villagers settle or in Chapter 3 (or ?sweetpea=1). */
   private storyFlags = {
     sweetpeaArrived: false
   };
@@ -346,10 +361,33 @@ export class ClearingScene implements Scene {
     this.claudSpringTalked = false;
     this.mailboxPlaced = false;
 
-    // Debug / later-chapter hooks: ?sweetpea=1, ?winter=1, ?spring=1, ?day=15
+    this.activeVillagers = new Set(['claud']);
+    this.metVillagers = new Set();
+    this.villagerDialogueIdx = new Map();
+    this.villagerGiftedToday = new Set();
+    this.chapter2FamilyArrived = false;
+    this.metSweetpea = false;
+    this.postSweetpeaArrived = false;
+    this.twigRecipeUnlocked = false;
+    this.thorneRecipeUnlocked = false;
+    this.hasPetMouse = false;
+    this.petMouse = { x: POINTS.playerStart.x - 42, y: POINTS.playerStart.y + 18, facing: 1, hopPhase: 0 };
+
+    // Debug / later-chapter hooks: ?sweetpea=1, ?winter=1, ?spring=1, ?village=1, ?day=15
     const params = new URLSearchParams(window.location.search);
     this.storyFlags.sweetpeaArrived = params.get('sweetpea') === '1';
-    if (params.get('spring') === '1') {
+    if (params.get('village') === '1') {
+      this.timeSystem.month = 3;
+      this.timeSystem.day = 3;
+      this.chapter2RecipesUnlocked = true;
+      this.basicHouseBuilt = true;
+      this.treeHollowed = true;
+      this.storyFlags.sweetpeaArrived = true;
+      this.metSweetpea = true;
+      this.chapter2FamilyArrived = true;
+      this.postSweetpeaArrived = true;
+      for (const v of VILLAGERS) this.activeVillagers.add(v.id);
+    } else if (params.get('spring') === '1') {
       this.timeSystem.month = 3;
       this.timeSystem.day = 1;
       this.chapter2RecipesUnlocked = true;
@@ -366,6 +404,10 @@ export class ClearingScene implements Scene {
 
     this.populateClearing();
     this.populateWorld();
+    if (this.storyFlags.sweetpeaArrived) {
+      this.activeVillagers.add('sweetpea');
+    }
+    this.syncVillagerProps();
     this.markWinterDormancy();
     this.applySeasonToWorld();
     this.buildHotspots();
@@ -413,7 +455,9 @@ export class ClearingScene implements Scene {
       });
     }
 
-    if (this.timeSystem.isWinter()) {
+    if (params.get('village') === '1') {
+      this.showToast('🏡 Welcome to your bustling Acorn Crossing Village! Meet all your neighbors [E] and check your Notebook [N]!', 6.0);
+    } else if (this.timeSystem.isWinter()) {
       this.showToast('❄ Chapter 2: Winter — Day 1! Snow is falling, and Claud has come to visit your clearing [E]!', 6.5);
     } else if (this.timeSystem.getChapter() >= 3) {
       this.showToast('🌸 Chapter 3: Spring — Day 1! Visit Claud to talk about starting a village!', 6.0);
@@ -472,11 +516,23 @@ export class ClearingScene implements Scene {
   private handleDayAdvance(prevSeason: Season, slept: boolean): void {
     const newSeason = this.timeSystem.getSeason();
     const day = this.timeSystem.day;
+    this.villagerGiftedToday.clear();
 
     // On Winter Day 2+, once Claud has already gifted his Chapter 2 tools & recipes, he heads back to his boot
     if (newSeason === 'Winter' && day > 1 && this.claudVisitingClearing && this.claudChapter2Gifted) {
       this.claudVisitingClearing = false;
       this.buildHotspots();
+    }
+
+    // Chapter 2 Villager Wave: Florin, Chrysanthemum & Cliff move to your village in Chapter 2
+    if (this.timeSystem.getChapter() >= 2 && day >= 2 && !this.chapter2FamilyArrived) {
+      this.arriveChapter2Family(true);
+    }
+
+    // Post-Sweetpea Villager Wave: Poppyseed & Chestnut + Mistress Thorne, Lady Cicada & Twig move in after Sweetpea's first visit!
+    if (this.metSweetpea && !this.postSweetpeaArrived) {
+      this.arrivePostSweetpeaVillagers();
+      return;
     }
 
     // Chapter 3: The day after you talk to Claud in Spring, he delivers a Mailbox & Sweetpea starts visiting weekly
@@ -517,6 +573,66 @@ export class ClearingScene implements Scene {
     }
   }
 
+  private syncVillagerProps(): void {
+    for (const v of VILLAGERS) {
+      if (v.id === 'claud' || v.id === 'sweetpea') continue;
+      if (!this.activeVillagers.has(v.id)) continue;
+      const propId = `npc_${v.id}`;
+      if (this.props.some((p) => p.id === propId)) continue;
+      this.props.push({
+        id: propId,
+        kind: 'npc',
+        textureKey: v.textureKey,
+        x: v.x,
+        y: v.y,
+        displayHeight: v.displayHeight,
+        flipX: v.x < POINTS.playerStart.x,
+        charges: 0,
+        maxCharges: 0,
+        respawnTimer: 0,
+        label: v.name
+      });
+    }
+  }
+
+  /** Brings Florin (fisher), Chrysanthemum (farmer), and Cliff (animal tamer) to your village in Chapter 2. */
+  public arriveChapter2Family(silentToast: boolean = false): void {
+    if (this.chapter2FamilyArrived) return;
+    this.chapter2FamilyArrived = true;
+    this.activeVillagers.add('florin');
+    this.activeVillagers.add('chrysanthemum');
+    this.activeVillagers.add('cliff');
+    this.syncVillagerProps();
+    // With 3+ villagers in the clearing, Sweetpea the traveling merchant notices and begins visiting!
+    this.arriveSweetpea();
+    this.buildHotspots();
+    if (!silentToast) {
+      this.app.audio.playCraftSuccess();
+      this.showToast(
+        "🏡 New neighbors arrived! Florin, Chrysanthemum & Cliff moved into the west clearing — and Sweetpea's Traveling Post opened east!",
+        7.0
+      );
+    }
+  }
+
+  /** Brings Poppyseed & Chestnut + Mistress Thorne, Lady Cicada & Twig after Sweetpea's first visit. */
+  public arrivePostSweetpeaVillagers(): void {
+    if (this.postSweetpeaArrived) return;
+    this.postSweetpeaArrived = true;
+    this.activeVillagers.add('poppyseed');
+    this.activeVillagers.add('chestnut');
+    this.activeVillagers.add('thorne');
+    this.activeVillagers.add('cicada');
+    this.activeVillagers.add('twig');
+    this.syncVillagerProps();
+    this.buildHotspots();
+    this.app.audio.playCraftSuccess();
+    this.showToast(
+      '🎉 Word spread from Sweetpea! Poppyseed, Chestnut, Mistress Thorne, Lady Cicada & Chef Twig moved into your village!',
+      7.2
+    );
+  }
+
   private deliverSpringMailbox(): void {
     if (this.mailboxPlaced) return;
     this.mailboxPlaced = true;
@@ -541,10 +657,11 @@ export class ClearingScene implements Scene {
     );
   }
 
-  /** Called by Chapter 3: Spring (or ?sweetpea=1) to bring Sweetpea's wagon to her post. */
+  /** Called when 3+ villagers move in or in Chapter 3: Spring (or ?sweetpea=1) to bring Sweetpea's wagon to her post. */
   public arriveSweetpea(): void {
     if (this.storyFlags.sweetpeaArrived) return;
     this.storyFlags.sweetpeaArrived = true;
+    this.activeVillagers.add('sweetpea');
     this.addSweetpeaProps();
     this.buildHotspots();
   }
@@ -610,12 +727,17 @@ export class ClearingScene implements Scene {
   }
 
   private addSweetpeaProps(): void {
-    this.props.push({ id: 'sweetpea_wagon', kind: 'npc', textureKey: 'sweetpea_wagon', x: POINTS.wagon.x, y: POINTS.wagon.y, displayHeight: 230, charges: 0, maxCharges: 0, respawnTimer: 0, label: "Sweetpea's Wagon" });
-    this.props.push({ id: 'npc_sweetpea', kind: 'npc', textureKey: 'npc_sweetpea', x: POINTS.sweetpea.x, y: POINTS.sweetpea.y, displayHeight: 112, flipX: true, charges: 0, maxCharges: 0, respawnTimer: 0, label: 'Sweetpea' });
+    if (!this.props.some((p) => p.id === 'sweetpea_wagon')) {
+      this.props.push({ id: 'sweetpea_wagon', kind: 'npc', textureKey: 'sweetpea_wagon', x: POINTS.wagon.x, y: POINTS.wagon.y, displayHeight: 230, charges: 0, maxCharges: 0, respawnTimer: 0, label: "Sweetpea's Wagon" });
+    }
+    if (!this.props.some((p) => p.id === 'npc_sweetpea')) {
+      this.props.push({ id: 'npc_sweetpea', kind: 'npc', textureKey: 'npc_sweetpea', x: POINTS.sweetpea.x, y: POINTS.sweetpea.y, displayHeight: 116, flipX: true, charges: 0, maxCharges: 0, respawnTimer: 0, label: 'Sweetpea' });
+    }
   }
 
   private talkToClaud(): void {
     this.metClaud = true;
+    this.metVillagers.add('claud');
     this.app.audio.playSparrowChirp();
 
     // Chapter 2 Storyline Beat: Claud visits your clearing and gives Flimsy Axe, Flimsy Shovel & Basic House recipes
@@ -666,9 +788,159 @@ export class ClearingScene implements Scene {
     this.claudLineIndex++;
   }
 
+  private openSweetpeaShop(): void {
+    this.metVillagers.add('sweetpea');
+    const firstMeeting = !this.metSweetpea;
+    this.metSweetpea = true;
+    this.hud.bagOpen = false;
+    this.hud.activeStorage = null;
+    this.hud.shopOpen = true;
+    this.app.audio.playCraftSuccess();
+    if (firstMeeting) {
+      this.showToast(
+        'Sweetpea: "Lovely to meet you! Tomorrow I\'ll tell Poppyseed, Chestnut, and Mistress Thorne\'s family all about your village!"',
+        6.5
+      );
+    } else {
+      this.showToast('Sweetpea: "Welcome back to my Traveling Post! Click items to buy supplies or sell from your satchel."', 4.5);
+    }
+  }
+
+  private handleShopBuy(offer: ShopOffer): void {
+    if (this.coins < offer.price) {
+      this.showToast(`Not enough Gold Coins! You need ${offer.price}g (sell items on the right to earn coins).`, 3.5);
+      return;
+    }
+    if (!this.inventory.add(offer.id, offer.count)) {
+      this.showToast('Your 10-slot satchel is full! Make room before buying.', 3.5);
+      return;
+    }
+    this.coins -= offer.price;
+    this.app.audio.playCraftSuccess();
+    this.showToast(`Bought ${offer.label} for ${offer.price} Gold Coins!`, 3.0);
+  }
+
+  private handleShopSell(slotIndex: number): void {
+    const slot = this.inventory.slots[slotIndex];
+    if (!slot) return;
+    const val = getSellPrice(slot.id);
+    if (val <= 0) {
+      this.showToast(`Sweetpea: "Hold onto your ${ITEMS[slot.id].name} — you'll need that!"`, 3.2);
+      return;
+    }
+    slot.count--;
+    if (slot.count <= 0) this.inventory.slots[slotIndex] = null;
+    this.coins += val;
+    this.app.audio.playGather();
+    this.showToast(`Sold 1 ${ITEMS[slot.id].name} to Sweetpea for +${val} Gold Coins!`, 3.0);
+  }
+
+  private talkToVillager(id: VillagerId): void {
+    const v = VILLAGER_BY_ID[id];
+    const firstMeet = !this.metVillagers.has(id);
+    this.metVillagers.add(id);
+    this.app.audio.playSparrowChirp();
+
+    // Special interactive character roles from the design sheets!
+    if (id === 'cliff') {
+      if (!this.hasPetMouse) {
+        if (!firstMeet && this.inventory.count('berry') >= 5 && this.inventory.count('seed') >= 5) {
+          this.inventory.remove('berry', 5);
+          this.inventory.remove('seed', 5);
+          this.hasPetMouse = true;
+          this.petMouse.x = this.player.x - 38;
+          this.petMouse.y = this.player.y + 18;
+          this.spawnLeafDust(this.petMouse.x, this.petMouse.y);
+          this.app.audio.playCraftSuccess();
+          this.showToast(
+            '🐭 Cliff: "Pip loves you already! Meet Pip the Tamed Woodland Mouse — he\'ll follow you year-round! Check [N] → Pets!"',
+            7.0
+          );
+          return;
+        }
+        if (!firstMeet && this.coins >= 15) {
+          this.coins -= 15;
+          this.hasPetMouse = true;
+          this.petMouse.x = this.player.x - 38;
+          this.petMouse.y = this.player.y + 18;
+          this.spawnLeafDust(this.petMouse.x, this.petMouse.y);
+          this.app.audio.playCraftSuccess();
+          this.showToast(
+            '🐭 Traded 15 Gold Coins with Cliff to adopt Pip the Tamed Woodland Mouse! Check your Notebook [N] → Pets!',
+            7.0
+          );
+          return;
+        }
+        if (!firstMeet) {
+          this.showToast(
+            'Cliff: "Bring me 5 Berries + 5 Seeds (or 15 Gold Coins) and you can adopt Pip, my tamed woodland mouse!"',
+            5.8
+          );
+          return;
+        }
+      }
+    }
+
+    if (id === 'twig' && !this.twigRecipeUnlocked) {
+      this.twigRecipeUnlocked = true;
+      this.chapter2RecipesUnlocked = true;
+      this.hud.craftingTab = 2;
+      this.app.audio.playCraftSuccess();
+      this.showToast(
+        '🍲 Twig: "Hi! I\'m Twig, aspiring chef! I taught you my Berry & Herb Stew recipe in [Tab] → Chapter 2 (+60 Hunger, +35 Health)!"',
+        6.8
+      );
+      return;
+    }
+
+    if ((id === 'thorne' || id === 'cicada') && !this.thorneRecipeUnlocked) {
+      this.thorneRecipeUnlocked = true;
+      this.chapter2RecipesUnlocked = true;
+      this.hud.craftingTab = 2;
+      this.app.audio.playCraftSuccess();
+      const speaker = id === 'thorne' ? 'Mistress Thorne' : 'Lady Cicada';
+      this.showToast(
+        `🧥 ${speaker}: "We drafted a Warm Crimson Cloak pattern for you in [Tab] → Chapter 2! Carry it to stay completely warm in winter snow!"`,
+        7.0
+      );
+      return;
+    }
+
+    if (id === 'chrysanthemum' && !this.villagerGiftedToday.has('chrysanthemum')) {
+      this.villagerGiftedToday.add('chrysanthemum');
+      if (this.inventory.add('berry', 2)) {
+        this.app.audio.playGather();
+        this.showToast('Chrysanthemum: "Hello, dear! Take +2 fresh Woodland Berries from my farm basket!"', 5.2);
+        return;
+      }
+    }
+
+    if (id === 'florin' && !this.villagerGiftedToday.has('florin')) {
+      this.villagerGiftedToday.add('florin');
+      if (this.inventory.add('stone', 2)) {
+        this.app.audio.playGather();
+        this.showToast('Florin: "Found +2 smooth river Stones down by the lake — take \'em for your campfires!"', 5.2);
+        return;
+      }
+    }
+
+    if (id === 'poppyseed') {
+      this.spawnLeafDust(v.x, v.y - 24);
+    }
+
+    const idx = this.villagerDialogueIdx.get(id) ?? 0;
+    const line = v.dialogue[idx % v.dialogue.length] || `${v.name}: "What a cozy village!"`;
+    this.villagerDialogueIdx.set(id, idx + 1);
+    this.showToast(line, 5.8);
+  }
+
   private isNearCampfire(): boolean {
     if (this.interior !== 'none' || !this.campfirePos) return false;
     return Math.hypot(this.player.x - this.campfirePos.x, this.player.y - this.campfirePos.y) <= 220;
+  }
+
+  private hasWarmCloak(): boolean {
+    return this.inventory.count('warm_cloak') > 0;
   }
 
   private interactWithOakTreeBase(): void {
@@ -694,7 +966,15 @@ export class ClearingScene implements Scene {
       this.basicHouseBuilt = true;
       this.spawnLeafDust(POINTS.oakTreeBase.x, POINTS.oakTreeBase.y - 18);
       this.app.audio.playCraftSuccess();
-      this.showToast('Fitted your Flimsy Door! Your cozy Basic House is complete — press [E] to step inside!', 5.5);
+      if (this.timeSystem.getChapter() >= 2 && !this.chapter2FamilyArrived) {
+        this.arriveChapter2Family(true);
+        this.showToast(
+          'Fitted your Flimsy Door! Your Oak Basic House is complete — and Florin, Chrysanthemum & Cliff moved into the west clearing!',
+          6.8
+        );
+      } else {
+        this.showToast('Fitted your Flimsy Door! Your cozy Basic House is complete — press [E] to step inside!', 5.5);
+      }
     } else {
       this.showToast('The oak base is hollowed out! Open [Tab] → Chapter 2 to craft a Flimsy Door (10 Sticks, 5 Grass).', 5.0);
     }
@@ -755,6 +1035,21 @@ export class ClearingScene implements Scene {
       });
     }
 
+    // Active village neighbors in the clearing
+    for (const v of VILLAGERS) {
+      if (v.id === 'claud' || v.id === 'sweetpea') continue;
+      if (!this.activeVillagers.has(v.id)) continue;
+      this.hotspots.push({
+        id: `villager_${v.id}`,
+        x: v.x,
+        y: v.y,
+        radius: 112,
+        badge: `[E] ${v.name}`,
+        prompt: `Press [E] to chat with ${v.name} (${v.role})`,
+        onInteract: () => this.talkToVillager(v.id)
+      });
+    }
+
     if (this.mailboxPlaced) {
       this.hotspots.push({
         id: 'mailbox',
@@ -765,25 +1060,28 @@ export class ClearingScene implements Scene {
         prompt: 'Press [E] to check your Village Mailbox',
         onInteract: () => {
           this.app.audio.playLeafStep();
-          this.showToast('Mail from Claud: "Advertisements are out across Acornacopia! Future neighbors will write here before moving in."', 6.0);
+          if (this.postSweetpeaArrived) {
+            this.showToast('📬 Letters from Poppyseed, Chestnut, and Mistress Thorne: "So happy to call Acorn Crossing home!"', 6.0);
+          } else if (this.metSweetpea) {
+            this.showToast('📬 Letter from Poppyseed & Mistress Thorne: "Sweetpea told us about your village — we\'re arriving tomorrow!"', 6.0);
+          } else {
+            this.showToast('📬 Mail from Claud: "Advertisements are out across Acornacopia! Visit Sweetpea east to spread the word!"', 6.0);
+          }
         }
       });
     }
 
     if (this.storyFlags.sweetpeaArrived) {
       this.hotspots.push({
-        id: 'sweetpea', x: POINTS.sweetpea.x, y: POINTS.sweetpea.y, radius: 140, badge: '[E] Trade',
-        prompt: "Press [E] to browse Sweetpea's Traveling Post",
-        onInteract: () => {
-          this.app.audio.playCraftSuccess();
-          this.showToast('Sweetpea: "Welcome, welcome! Seeds, lanterns, thimbles of honey… I visit weekly now that spring is here!"', 5.5);
-        }
+        id: 'sweetpea', x: POINTS.sweetpea.x, y: POINTS.sweetpea.y, radius: 145, badge: '[E] Shop w/ Sweetpea',
+        prompt: "Press [E] to buy & sell at Sweetpea's Traveling Post",
+        onInteract: () => this.openSweetpeaShop()
       });
     } else {
       this.hotspots.push({
         id: 'post_sign', x: POINTS.postSign.x, y: POINTS.postSign.y, radius: 130, badge: '[E] Read',
         prompt: 'Press [E] to read the weathered signpost',
-        onInteract: () => this.showToast('"Sweetpea\'s Traveling Post — back when the leaves turn again!" Deep wagon ruts circle the empty clearing.', 5.5)
+        onInteract: () => this.showToast('"Sweetpea\'s Traveling Post — back once 3–5 villagers settle here!" Deep wagon ruts circle the empty clearing.', 5.5)
       });
     }
   }
@@ -872,6 +1170,7 @@ export class ClearingScene implements Scene {
       if (this.notebook.open) {
         this.hud.bagOpen = false;
         this.hud.activeStorage = null;
+        this.hud.shopOpen = false;
       }
       this.app.audio.playLeafStep();
     }
@@ -880,6 +1179,7 @@ export class ClearingScene implements Scene {
       if (this.notebook.open) {
         this.hud.bagOpen = false;
         this.hud.activeStorage = null;
+        this.hud.shopOpen = false;
       }
       this.app.audio.playLeafStep();
     }
@@ -893,10 +1193,15 @@ export class ClearingScene implements Scene {
 
     // Global UI hotkeys
     if (this.app.input.wasPressed('Tab') || this.app.input.wasPressed('KeyI')) {
-      if (this.hud.activeStorage) this.hud.activeStorage = null;
+      if (this.hud.shopOpen) this.hud.shopOpen = false;
+      else if (this.hud.activeStorage) this.hud.activeStorage = null;
       else this.hud.bagOpen = !this.hud.bagOpen;
     }
     if (this.app.input.wasPressed('Escape')) {
+      if (this.hud.shopOpen) {
+        this.hud.shopOpen = false;
+        return;
+      }
       if (this.hud.activeStorage) {
         this.hud.activeStorage = null;
         return;
@@ -919,7 +1224,7 @@ export class ClearingScene implements Scene {
       }
     }
 
-    // Pointer clicks (HUD, Hotbar, Storage Box, or Bag/Craft modal)
+    // Pointer clicks (HUD, Hotbar, Storage Box, Sweetpea Shop, or Bag/Craft modal)
     if (this.app.input.consumeClick()) {
       const px = this.app.input.pointer.x;
       const py = this.app.input.pointer.y;
@@ -928,11 +1233,13 @@ export class ClearingScene implements Scene {
         onFeedSparrow: () => this.feedSparrow(),
         onCraftRecipe: (recipe) => this.craftRecipe(recipe),
         onPlaceItem: (id) => this.tryPlaceItem(id),
-        onOpenNotebook: () => this.notebook.toggleTab()
+        onOpenNotebook: () => this.notebook.toggleTab(),
+        onShopBuy: (offer) => this.handleShopBuy(offer),
+        onShopSell: (slotIdx) => this.handleShopSell(slotIdx)
       });
     }
 
-    if (this.hud.bagOpen || this.hud.activeStorage) {
+    if (this.hud.bagOpen || this.hud.activeStorage || this.hud.shopOpen) {
       return;
     }
 
@@ -994,21 +1301,39 @@ export class ClearingScene implements Scene {
     // Update Maple Leaf companion state (summon arc, flight altitude, following)
     this.updateSparrow(dt);
 
+    // Update Pip the Tamed Woodland Mouse follower (adopted from Cliff)
+    if (this.hasPetMouse) {
+      const tx = this.player.x + (this.player.facingLeft ? 48 : -48);
+      const ty = this.player.y + 18;
+      const dx = tx - this.petMouse.x;
+      const dy = ty - this.petMouse.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 14) {
+        const speed = Math.min(200, d * 3.4);
+        this.petMouse.x += (dx / d) * speed * dt;
+        this.petMouse.y += (dy / d) * speed * dt;
+        this.petMouse.facing = dx < -2 ? -1 : 1;
+        this.petMouse.hopPhase += dt * 11;
+      }
+    }
+
     // Gentle hunger & energy drain
     this.player.hunger = Math.max(0, this.player.hunger - dt * 0.42);
     if (this.player.hunger <= 0) {
       this.player.health = Math.max(10, this.player.health - dt * 1.5);
     }
 
-    // Chapter 2: Winter snow cold drain outdoors, relieved by standing near a lit Campfire (or sheltering indoors)
+    // Chapter 2: Winter snow cold drain outdoors, relieved by Campfire, Warm Crimson Cloak, or sheltering indoors
     if (isWinter) {
       if (this.isNearCampfire()) {
         this.player.health = Math.min(this.player.maxHealth, this.player.health + dt * 1.6);
+      } else if (this.hasWarmCloak()) {
+        // Mistress Thorne & Lady Cicada's Warm Crimson Cloak blocks all winter chill!
       } else {
         this.player.health = Math.max(8, this.player.health - dt * 0.75);
         if (!this.coldWarned && this.player.health < 78) {
           this.coldWarned = true;
-          this.showToast('❄ Brrr! The winter snow is chilling your health — warm up by a Campfire or step inside your shelter!', 5.5);
+          this.showToast('❄ Brrr! The winter snow is chilling your health — warm up by a Campfire, wear a Warm Cloak, or step inside!', 5.5);
         }
       }
     }
@@ -1371,9 +1696,16 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    // Priority check: Claud visiting the clearing (Chapter 2) or oak tree base (Basic House)
+    // Priority check: Claud visiting the clearing, village neighbors, Sweetpea, oak tree base, or mailbox
     const spot = this.findNearestHotspot();
-    if (spot && (spot.id === 'claud_clearing' || spot.id === 'oak_tree_base' || spot.id === 'mailbox')) {
+    if (
+      spot &&
+      (spot.id === 'claud_clearing' ||
+        spot.id === 'oak_tree_base' ||
+        spot.id === 'mailbox' ||
+        spot.id === 'sweetpea' ||
+        spot.id.startsWith('villager_'))
+    ) {
       spot.onInteract();
       return;
     }
@@ -1581,10 +1913,15 @@ export class ClearingScene implements Scene {
   }
 
   private eatFood(preferred?: ItemId): void {
-    const order: ItemId[] = preferred ? [preferred] : ['grilled_mushroom', 'berry', 'mushroom', 'pine_needle'];
+    const order: ItemId[] = preferred ? [preferred] : ['berry_stew', 'grilled_mushroom', 'berry', 'mushroom', 'pine_needle'];
     for (const id of order) {
       if (this.inventory.remove(id, 1)) {
-        if (id === 'grilled_mushroom') {
+        if (id === 'berry_stew') {
+          this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 60);
+          this.player.health = Math.min(this.player.maxHealth, this.player.health + 35);
+          this.app.audio.playCraftSuccess();
+          this.showToast("Ate steaming Twig's Berry Stew (+60 Hunger, +35 Health)!");
+        } else if (id === 'grilled_mushroom') {
           this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 45);
           this.player.health = Math.min(this.player.maxHealth, this.player.health + 22);
           this.app.audio.playCraftSuccess();
@@ -2040,6 +2377,28 @@ export class ClearingScene implements Scene {
         });
       }
 
+      if (this.hasPetMouse) {
+        drawList.push({
+          ySort: this.petMouse.y,
+          draw: () => {
+            const mTex = this.app.getTexture('pet_mouse');
+            if (!mTex) return;
+            const dh = 46;
+            const dw = (mTex.width / mTex.height) * dh;
+            const hop = Math.abs(Math.sin(this.petMouse.hopPhase)) * 5;
+            ctx.save();
+            ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
+            ctx.beginPath();
+            ctx.ellipse(this.petMouse.x, this.petMouse.y + 1, 18, 6, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.translate(this.petMouse.x, this.petMouse.y - hop);
+            if (this.petMouse.facing === 1) ctx.scale(-1, 1);
+            ctx.drawImage(mTex, -dw / 2, -dh + 4, dw, dh);
+            ctx.restore();
+          }
+        });
+      }
+
       drawList.sort((a, b) => a.ySort - b.ySort);
       for (const item of drawList) {
         item.draw();
@@ -2048,7 +2407,15 @@ export class ClearingScene implements Scene {
       // 5. Highlight indicator ring on nearest interactable prop / point of interest
       const spot = this.findNearestHotspot();
       const near = this.findNearestInteractable();
-      if (!this.sparrow.isFlying && spot && (spot.id === 'claud_clearing' || spot.id === 'oak_tree_base' || spot.id === 'mailbox')) {
+      if (
+        !this.sparrow.isFlying &&
+        spot &&
+        (spot.id === 'claud_clearing' ||
+          spot.id === 'oak_tree_base' ||
+          spot.id === 'mailbox' ||
+          spot.id === 'sweetpea' ||
+          spot.id.startsWith('villager_'))
+      ) {
         let label = spot.badge;
         if (spot.id === 'oak_tree_base') {
           label = this.basicHouseBuilt
@@ -2079,10 +2446,11 @@ export class ClearingScene implements Scene {
     }
 
     const nearFire = this.isNearCampfire();
-    const isCold = this.timeSystem.isWinter() && this.interior === 'none' && !nearFire;
-    const isWarm = nearFire || this.interior === 'house' || this.interior === 'boot';
+    const wearingCloak = this.hasWarmCloak();
+    const isCold = this.timeSystem.isWinter() && this.interior === 'none' && !nearFire && !wearingCloak;
+    const isWarm = nearFire || wearingCloak || this.interior === 'house' || this.interior === 'boot';
 
-    // 8. Dual Storybook Parchment HUD & Bag/Crafting/Storage Interface
+    // 8. Dual Storybook Parchment HUD & Bag/Crafting/Storage/Shop Interface
     this.hud.render(ctx, {
       acornHealth: this.player.health,
       acornMaxHealth: this.player.maxHealth,
@@ -2106,6 +2474,9 @@ export class ClearingScene implements Scene {
       isNight: this.timeSystem.isNight(),
       interior: this.interior,
       chapter2RecipesUnlocked: this.chapter2RecipesUnlocked,
+      twigRecipeUnlocked: this.twigRecipeUnlocked,
+      thorneRecipeUnlocked: this.thorneRecipeUnlocked,
+      villageCount: this.activeVillagers.size,
       nearCampfire: nearFire,
       isCold,
       isWarm,
@@ -2124,6 +2495,9 @@ export class ClearingScene implements Scene {
       coins: this.coins,
       metClaud: this.metClaud,
       visitedBoot: this.visitedBoot,
+      metVillagers: this.metVillagers,
+      activeVillagers: this.activeVillagers,
+      hasPetMouse: this.hasPetMouse,
       birdHealth: this.sparrow.health,
       birdMaxHealth: this.sparrow.maxHealth,
       birdEnergy: this.sparrow.energy,

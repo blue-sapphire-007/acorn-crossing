@@ -116,6 +116,33 @@ export const PHASE2_RECIPES: CraftingRecipe[] = [
   }
 ];
 
+export const VILLAGER_RECIPES: CraftingRecipe[] = [
+  {
+    id: 'berry_stew',
+    name: "Twig's Berry Stew",
+    outputId: 'berry_stew',
+    outputCount: 1,
+    description: "Chef Twig's specialty! Simmer berries, mushroom & pine needles beside a Campfire (+60 Hunger, +35 Health).",
+    ingredients: [
+      { id: 'berry', required: 2 },
+      { id: 'mushroom', required: 1 },
+      { id: 'pine_needle', required: 1 }
+    ],
+    requiresCampfire: true
+  },
+  {
+    id: 'warm_cloak',
+    name: 'Warm Crimson Cloak',
+    outputId: 'warm_cloak',
+    outputCount: 1,
+    description: 'Pattern by Mistress Thorne & Lady Cicada! Carrying it keeps Acorn completely warm in winter snow.',
+    ingredients: [
+      { id: 'rough_cloth', required: 2 },
+      { id: 'leaf', required: 4 }
+    ]
+  }
+];
+
 export class CraftingSystem {
   private inventory: InventorySystem;
 

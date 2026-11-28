@@ -1,7 +1,7 @@
 import { GameApp } from '../engine/GameApp.ts';
 import { InventorySystem, ITEMS } from '../systems/InventorySystem.ts';
 import type { ItemId } from '../systems/InventorySystem.ts';
-import { CraftingSystem, PHASE1_RECIPES, PHASE2_RECIPES } from '../systems/CraftingSystem.ts';
+import { CraftingSystem, PHASE1_RECIPES, PHASE2_RECIPES, VILLAGER_RECIPES } from '../systems/CraftingSystem.ts';
 import type { CraftingRecipe } from '../systems/CraftingSystem.ts';
 
 export type PlaceableItemId =
@@ -12,6 +12,41 @@ export type PlaceableItemId =
   | 'campfire'
   | 'flimsy_door'
   | 'flimsy_shovel';
+
+export interface ShopOffer {
+  id: ItemId;
+  count: number;
+  price: number;
+  label: string;
+}
+
+export const SWEETPEA_OFFERS: ShopOffer[] = [
+  { id: 'berry', count: 3, price: 6, label: 'Woodland Berries (×3)' },
+  { id: 'seed', count: 3, price: 6, label: 'Golden Grass Seeds (×3)' },
+  { id: 'mushroom', count: 2, price: 7, label: 'Woodland Mushroom (×2)' },
+  { id: 'stick', count: 5, price: 6, label: 'Dry Oak Sticks (×5)' },
+  { id: 'stone', count: 5, price: 9, label: 'Forest Stones (×5)' },
+  { id: 'rough_cloth', count: 1, price: 12, label: 'Rough Cloth (×1)' }
+];
+
+export function getSellPrice(id: ItemId): number {
+  switch (id) {
+    case 'grilled_mushroom': return 10;
+    case 'berry_stew': return 15;
+    case 'rough_cloth': return 6;
+    case 'rough_blanket': return 18;
+    case 'pinecone': return 4;
+    case 'stone':
+    case 'mushroom':
+    case 'berry':
+    case 'seed':
+    case 'pine_needle': return 3;
+    case 'stick':
+    case 'leaf':
+    case 'grass': return 2;
+    default: return 0; // Don't accidentally sell tools/structures/cloaks
+  }
+}
 
 export interface HudState {
   acornHealth: number;
@@ -36,6 +71,9 @@ export interface HudState {
   isNight: boolean;
   interior: 'none' | 'tent' | 'boot' | 'house';
   chapter2RecipesUnlocked: boolean;
+  twigRecipeUnlocked: boolean;
+  thorneRecipeUnlocked: boolean;
+  villageCount: number;
   nearCampfire: boolean;
   isCold: boolean;
   isWarm: boolean;
@@ -55,11 +93,14 @@ export class StorybookHUD {
   private crafting: CraftingSystem;
 
   public bagOpen: boolean = false;
+  public shopOpen: boolean = false;
   public selectedBagSlot: number = 0;
   public selectedRecipeIndex: number = 0;
   public craftingTab: 1 | 2 = 1;
   public activeStorage: InventorySystem | null = null;
   private chapter2Unlocked: boolean = false;
+  private twigRecipeUnlocked: boolean = false;
+  private thorneRecipeUnlocked: boolean = false;
   private nearCampfire: boolean = false;
 
   // Hitboxes for mouse interactions in 1280x720 canvas coords
@@ -81,7 +122,11 @@ export class StorybookHUD {
   }
 
   private getActiveRecipes(): CraftingRecipe[] {
-    return this.chapter2Unlocked && this.craftingTab === 2 ? PHASE2_RECIPES : PHASE1_RECIPES;
+    if (!this.chapter2Unlocked || this.craftingTab === 1) return PHASE1_RECIPES;
+    const list: CraftingRecipe[] = [...PHASE2_RECIPES];
+    if (this.twigRecipeUnlocked) list.push(VILLAGER_RECIPES[0]);
+    if (this.thorneRecipeUnlocked) list.push(VILLAGER_RECIPES[1]);
+    return list;
   }
 
   public handlePointerClick(
@@ -93,8 +138,13 @@ export class StorybookHUD {
       onCraftRecipe: (recipe: CraftingRecipe) => void;
       onPlaceItem: (id: PlaceableItemId) => void;
       onOpenNotebook: () => void;
+      onShopBuy?: (offer: ShopOffer) => void;
+      onShopSell?: (slotIndex: number) => void;
     }
   ): boolean {
+    if (this.shopOpen) {
+      return this.handleShopClick(px, py, callbacks.onShopBuy, callbacks.onShopSell);
+    }
     if (this.activeStorage) {
       return this.handleStorageClick(px, py);
     }
@@ -167,7 +217,13 @@ export class StorybookHUD {
     if (this.inRect(px, py, this.useItemBtnRect)) {
       const slot = this.inventory.slots[this.selectedBagSlot];
       if (slot) {
-        if (slot.id === 'berry' || slot.id === 'mushroom' || slot.id === 'pine_needle' || slot.id === 'grilled_mushroom') {
+        if (
+          slot.id === 'berry' ||
+          slot.id === 'mushroom' ||
+          slot.id === 'pine_needle' ||
+          slot.id === 'grilled_mushroom' ||
+          slot.id === 'berry_stew'
+        ) {
           callbacks.onEatFood(slot.id);
         } else if (slot.id === 'seed') {
           callbacks.onFeedSparrow();
@@ -275,12 +331,62 @@ export class StorybookHUD {
     return true;
   }
 
+  private handleShopClick(
+    px: number,
+    py: number,
+    onShopBuy?: (offer: ShopOffer) => void,
+    onShopSell?: (slotIndex: number) => void
+  ): boolean {
+    const mx = 240;
+    const my = 96;
+    const mw = 800;
+    const mh = 492;
+    const closeBtn = { x: mx + mw - 46, y: my + 14, w: 32, h: 32 };
+    if (this.inRect(px, py, closeBtn)) {
+      this.shopOpen = false;
+      return true;
+    }
+
+    // Left column: Sweetpea's Buy rows
+    for (let i = 0; i < SWEETPEA_OFFERS.length; i++) {
+      const rx = mx + 28;
+      const ry = my + 96 + i * 60;
+      if (px >= rx && px <= rx + 356 && py >= ry && py <= ry + 50) {
+        if (onShopBuy) onShopBuy(SWEETPEA_OFFERS[i]);
+        return true;
+      }
+    }
+
+    // Right column: Your Satchel (click item to sell 1 for gold coins)
+    const sx0 = mx + 422;
+    const sy0 = my + 120;
+    const cell = 64;
+    const gap = 10;
+    for (let i = 0; i < this.inventory.bagSize; i++) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const rx = sx0 + col * (cell + gap);
+      const ry = sy0 + row * (cell + gap);
+      if (px >= rx && px <= rx + cell && py >= ry && py <= ry + cell) {
+        if (onShopSell) onShopSell(i);
+        return true;
+      }
+    }
+
+    if (px < mx || px > mx + mw || py < my || py > my + mh) {
+      this.shopOpen = false;
+    }
+    return true;
+  }
+
   private inRect(px: number, py: number, r: { x: number; y: number; w: number; h: number }): boolean {
     return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
   }
 
   public render(ctx: CanvasRenderingContext2D, state: HudState): void {
     this.chapter2Unlocked = state.chapter2RecipesUnlocked;
+    this.twigRecipeUnlocked = state.twigRecipeUnlocked;
+    this.thorneRecipeUnlocked = state.thorneRecipeUnlocked;
     this.nearCampfire = state.nearCampfire;
 
     // 1. Top-Left: Acorn Status Card + Gold Coins pill (+ Winter warmth badge)
@@ -326,12 +432,12 @@ export class StorybookHUD {
     this.renderHotbar(ctx);
 
     // 5. Contextual Interaction Prompt above hotbar (when no modal is open)
-    if (!this.bagOpen && !this.activeStorage && !state.toastMessage && state.contextPrompt) {
+    if (!this.bagOpen && !this.activeStorage && !this.shopOpen && !state.toastMessage && state.contextPrompt) {
       this.renderPromptBanner(ctx, state.contextPrompt, false);
     }
 
     // 6. Controls whisper strip bottom-left
-    if (!this.bagOpen && !this.activeStorage) {
+    if (!this.bagOpen && !this.activeStorage && !this.shopOpen) {
       this.renderControlsLegend(ctx, state.interior);
     }
 
@@ -345,7 +451,12 @@ export class StorybookHUD {
       this.renderStorageModal(ctx);
     }
 
-    // 9. Toast notification (always visible above modal scrim, below modal box)
+    // 9. Sweetpea's Traveling Post Buy & Sell Modal
+    if (this.shopOpen) {
+      this.renderShopModal(ctx, state.coins);
+    }
+
+    // 10. Toast notification (always visible above modal scrim, below modal box)
     if (state.toastMessage) {
       this.renderPromptBanner(ctx, state.toastMessage, true);
     }
@@ -825,6 +936,7 @@ export class StorybookHUD {
         sel.id === 'mushroom' ||
         sel.id === 'pine_needle' ||
         sel.id === 'grilled_mushroom' ||
+        sel.id === 'berry_stew' ||
         sel.id === 'seed' ||
         sel.id === 'tent_kit' ||
         sel.id === 'storage_box' ||
@@ -851,14 +963,15 @@ export class StorybookHUD {
             : sel.id === 'mushroom' ? 'Eat Mushroom (+22)'
               : sel.id === 'pine_needle' ? 'Sip Pine Tea (+14)'
                 : sel.id === 'grilled_mushroom' ? 'Eat Grilled Shroom (+45)'
-                  : sel.id === 'seed' ? 'Feed Maple Leaf'
-                    : sel.id === 'tent_kit' ? 'Pitch Tent [E]'
-                      : sel.id === 'storage_box' ? 'Place Storage Box'
-                        : sel.id === 'big_box' ? 'Place Big Box'
-                          : sel.id === 'campfire' ? 'Light Campfire [E]'
-                            : sel.id === 'flimsy_door' ? 'Fit Door on Oak Base'
-                              : sel.id === 'flimsy_shovel' ? 'Dig Oak Trunk [E]'
-                                : 'Place Sleeping Bag';
+                  : sel.id === 'berry_stew' ? 'Eat Berry Stew (+60)'
+                    : sel.id === 'seed' ? 'Feed Maple Leaf'
+                      : sel.id === 'tent_kit' ? 'Pitch Tent [E]'
+                        : sel.id === 'storage_box' ? 'Place Storage Box'
+                          : sel.id === 'big_box' ? 'Place Big Box'
+                            : sel.id === 'campfire' ? 'Light Campfire [E]'
+                              : sel.id === 'flimsy_door' ? 'Fit Door on Oak Base'
+                                : sel.id === 'flimsy_shovel' ? 'Dig Oak Trunk [E]'
+                                  : 'Place Sleeping Bag';
         ctx.fillText(btnTxt, ub.x + ub.w / 2, ub.y + 25);
       }
     } else {
@@ -898,11 +1011,14 @@ export class StorybookHUD {
       this.selectedRecipeIndex = 0;
     }
 
+    const compact = activeRecipes.length > 5;
+    const rowStep = compact ? 32 : 38;
+    const rowH = compact ? 28 : 33;
     this.recipeRowRects = [];
     for (let i = 0; i < activeRecipes.length; i++) {
       const r = activeRecipes[i];
-      const ry = 170 + i * 38;
-      const rect = { x: rx, y: ry, w: 235, h: 33 };
+      const ry = (compact ? 166 : 170) + i * rowStep;
+      const rect = { x: rx, y: ry, w: 235, h: rowH };
       this.recipeRowRects.push(rect);
       const active = i === this.selectedRecipeIndex;
       const ready = this.crafting.canCraft(r) && (!r.requiresCampfire || this.nearCampfire);
@@ -915,17 +1031,18 @@ export class StorybookHUD {
       ctx.fill();
       ctx.stroke();
 
-      this.drawItemSpriteInBox(ctx, r.outputId, rect.x + 6, rect.y + 4, 25, 25);
+      const iconS = compact ? 21 : 25;
+      this.drawItemSpriteInBox(ctx, r.outputId, rect.x + 6, rect.y + Math.floor((rowH - iconS) / 2), iconS, iconS);
       ctx.fillStyle = '#2b1a0e';
-      ctx.font = `${active ? '700' : '600'} 12.5px "Lora", Georgia, serif`;
+      ctx.font = `${active ? '700' : '600'} ${compact ? 12 : 12.5}px "Lora", Georgia, serif`;
       ctx.textAlign = 'left';
-      ctx.fillText(r.name, rect.x + 38, rect.y + 21);
+      ctx.fillText(r.name, rect.x + 34, rect.y + (compact ? 18 : 21));
 
       if (ready) {
         ctx.fillStyle = '#2b6b24';
         ctx.font = '700 12px sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText('✓', rect.x + rect.w - 8, rect.y + 21);
+        ctx.fillText('✓', rect.x + rect.w - 8, rect.y + (compact ? 18 : 21));
       }
     }
 
@@ -1068,6 +1185,157 @@ export class StorybookHUD {
         ctx.fillText(`${slot.count}`, rx + cell - 5, ry + cell - 5);
       }
     }
+
+    ctx.restore();
+  }
+
+  private renderShopModal(ctx: CanvasRenderingContext2D, coins: number): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 11, 5, 0.64)';
+    ctx.fillRect(0, 0, 1280, 720);
+
+    const mx = 240;
+    const my = 96;
+    const mw = 800;
+    const mh = 492;
+
+    ctx.fillStyle = '#f3e4c6';
+    ctx.strokeStyle = '#2b1b0e';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(mx, my, mw, mh, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // Vertical divider
+    ctx.strokeStyle = 'rgba(102, 70, 36, 0.35)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(mx + 400, my + 66);
+    ctx.lineTo(mx + 400, my + mh - 24);
+    ctx.stroke();
+
+    // Header + Sweetpea portrait + Gold Coins badge
+    const spTex = this.app.getTexture('npc_sweetpea');
+    if (spTex && spTex.height > 0) {
+      const sh = 56;
+      const sw = (spTex.width / spTex.height) * sh;
+      ctx.drawImage(spTex, mx + 24, my + 12, sw, sh);
+    }
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = '700 22px "Cormorant Garamond", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText("SWEETPEA'S TRAVELING POST", mx + 64, my + 40);
+
+    ctx.fillStyle = '#7a4d12';
+    ctx.font = '700 13.5px "Lora", Georgia, serif';
+    ctx.fillText(`Purse: ${coins} Gold Coins`, mx + 64, my + 62);
+
+    // Close button
+    const cb = { x: mx + mw - 46, y: my + 14, w: 32, h: 32 };
+    ctx.fillStyle = '#dcc397';
+    ctx.strokeStyle = '#2b1b0e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(cb.x, cb.y, cb.w, cb.h, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = '700 18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('✕', cb.x + cb.w / 2, cb.y + 23);
+
+    // Left Column: BUY GOODS
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = '700 14px "Cormorant Garamond", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('BUY SUPPLIES — Click to purchase', mx + 28, my + 86);
+
+    for (let i = 0; i < SWEETPEA_OFFERS.length; i++) {
+      const o = SWEETPEA_OFFERS[i];
+      const rx = mx + 28;
+      const ry = my + 96 + i * 60;
+      const afford = coins >= o.price;
+
+      ctx.fillStyle = afford ? '#fbf1dc' : '#e1d0b0';
+      ctx.strokeStyle = afford ? '#7c5323' : '#9c8666';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, 356, 50, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      this.drawItemSpriteInBox(ctx, o.id, rx + 8, ry + 7, 36, 36);
+      ctx.fillStyle = '#2b1a0e';
+      ctx.font = '700 13.5px "Lora", Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(o.label, rx + 54, ry + 30);
+
+      // Price pill
+      ctx.fillStyle = afford ? '#e2aa32' : '#bda988';
+      ctx.strokeStyle = '#5e3d0a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(rx + 284, ry + 11, 60, 28, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#2b1a0e';
+      ctx.font = '700 13px "Lora", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${o.price}g`, rx + 314, ry + 30);
+    }
+
+    // Right Column: SELL FROM SATCHEL
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = '700 14px "Cormorant Garamond", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('SELL FROM SATCHEL — Click item to sell 1', mx + 422, my + 106);
+
+    const sx0 = mx + 422;
+    const sy0 = my + 120;
+    const cell = 64;
+    const gap = 10;
+    for (let i = 0; i < this.inventory.bagSize; i++) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const rx = sx0 + col * (cell + gap);
+      const ry = sy0 + row * (cell + gap);
+      const slot = this.inventory.slots[i];
+      const sellVal = slot ? getSellPrice(slot.id) : 0;
+
+      ctx.fillStyle = sellVal > 0 ? '#efe0bf' : '#dfd0b0';
+      ctx.strokeStyle = sellVal > 0 ? '#3a2412' : '#8a7558';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, cell, cell, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      if (slot) {
+        this.drawItemSpriteInBox(ctx, slot.id, rx + 8, ry + 6, cell - 16, cell - 20);
+        ctx.fillStyle = '#2b1a0e';
+        ctx.font = '700 11px "Lora", Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`×${slot.count}`, rx + 5, ry + cell - 5);
+        if (sellVal > 0) {
+          ctx.fillStyle = '#8b5508';
+          ctx.textAlign = 'right';
+          ctx.fillText(`+${sellVal}g`, rx + cell - 4, ry + cell - 5);
+        }
+      }
+    }
+
+    ctx.fillStyle = '#5c3f21';
+    ctx.font = 'italic 13px "Lora", Georgia, serif';
+    ctx.textAlign = 'left';
+    this.drawSimpleWrap(
+      ctx,
+      "Sweetpea: \"I visit weekly to buy your extra woodland treasures and bring fresh supplies! Spread the word — more neighbors are eager to move in!\"",
+      mx + 422,
+      my + 300,
+      350,
+      20
+    );
 
     ctx.restore();
   }
