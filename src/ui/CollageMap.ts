@@ -54,6 +54,10 @@ export class CollageMap {
     if (this.open) this.cacheDirty = true;
   }
 
+  public markDirty(): void {
+    this.cacheDirty = true;
+  }
+
   private get mapScale(): number {
     return Math.min((this.paperW - this.inset * 2) / WORLD_W, (this.paperH - this.inset * 2) / WORLD_H);
   }
@@ -243,7 +247,7 @@ export class CollageMap {
     ctx.fillStyle = 'rgba(18, 10, 4, 0.66)';
     ctx.fillRect(0, 0, sw, sh);
 
-    ctx.translate(sw / 2, sh / 2 - 8);
+    ctx.translate(sw / 2, sh / 2 + 22);
     ctx.rotate(this.rotation);
     ctx.translate(-this.paperW / 2, -this.paperH / 2);
 

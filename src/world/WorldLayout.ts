@@ -98,7 +98,6 @@ export function isWalkable(x: number, y: number, flying: boolean): boolean {
 export const POINTS = {
   playerStart: { x: HOME.x + 780, y: HOME.y + 585 },
   sparrowStart: { x: HOME.x + 885, y: HOME.y + 580 },
-  oakDoor: { x: HOME.x + 1295, y: HOME.y + 535 },
   claud: { x: BOOT.x + 1235, y: BOOT.y + 610 },
   bootDoor: { x: BOOT.x + 1110, y: BOOT.y + 560 },
   lakeShore: { x: LAKE.x + 1120, y: LAKE.y + 690 },
@@ -120,8 +119,8 @@ export function seededRandom(seed: number): () => number {
 }
 
 export interface SpawnSpec {
-  itemType?: 'berry' | 'seed' | 'leaf' | 'stick';
-  scenery?: 'mushroom_log' | 'forest_fern';
+  itemType?: 'berry' | 'seed' | 'leaf' | 'stick' | 'grass' | 'stone' | 'pinecone' | 'mushroom' | 'pine_needle';
+  scenery?: 'forest_fern';
   x: number;
   y: number;
   flipX: boolean;
@@ -144,23 +143,30 @@ export function generateZoneSpawns(seed: number = 20261126): SpawnSpec[] {
       if (!isWalkable(x + 60, y, false) || !isWalkable(x - 60, y, false) || !isWalkable(x, y - 50, false)) continue;
       if (avoid.some((a) => Math.hypot(a.x - x, a.y - y) < a.r)) continue;
       out.push(make(x, y));
-      avoid.push({ x, y, r: 115 });
+      avoid.push({ x, y, r: 105 });
       return;
     }
   };
 
-  const forageCycle: SpawnSpec['itemType'][] = ['berry', 'seed', 'leaf', 'stick', 'leaf', 'stick', 'berry', 'seed'];
+  const meadowCycle: SpawnSpec['itemType'][] = [
+    'berry', 'seed', 'leaf', 'stick', 'grass', 'grass', 'stone', 'mushroom', 'stick', 'leaf', 'grass'
+  ];
+  const pineCycle: SpawnSpec['itemType'][] = [
+    'pinecone', 'pine_needle', 'stick', 'stone', 'mushroom', 'grass', 'leaf', 'pinecone', 'pine_needle'
+  ];
+
   for (const cell of WORLD_CELLS) {
     if (cell.zone === 'home') continue;
-    const forageCount = cell.zone === 'meadow' ? 11 : 6;
-    const sceneryCount = cell.zone === 'meadow' ? 4 : 2;
+    const isPine = cell.textureKey === 'zone_lake' || cell.textureKey === 'zone_meadow_b';
+    const cycle = isPine ? pineCycle : meadowCycle;
+    const forageCount = cell.zone === 'meadow' ? 14 : 8;
+    const sceneryCount = cell.zone === 'meadow' ? 3 : 2;
     for (let i = 0; i < forageCount; i++) {
-      const itemType = forageCycle[Math.floor(rnd() * forageCycle.length)];
+      const itemType = cycle[Math.floor(rnd() * cycle.length)];
       tryPlace(cell, (x, y) => ({ itemType, x, y, flipX: rnd() < 0.5, scale: 0.92 + rnd() * 0.16 }));
     }
     for (let i = 0; i < sceneryCount; i++) {
-      const scenery = rnd() < 0.5 ? 'mushroom_log' : 'forest_fern';
-      tryPlace(cell, (x, y) => ({ scenery, x, y, flipX: rnd() < 0.5, scale: 0.9 + rnd() * 0.2 }));
+      tryPlace(cell, (x, y) => ({ scenery: 'forest_fern', x, y, flipX: rnd() < 0.5, scale: 0.9 + rnd() * 0.2 }));
     }
   }
   return out;

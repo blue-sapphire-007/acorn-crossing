@@ -2,6 +2,7 @@ import { GameApp } from '../engine/GameApp.ts';
 import { InventorySystem, ITEMS } from '../systems/InventorySystem.ts';
 import type { ItemId } from '../systems/InventorySystem.ts';
 import { CraftingSystem, PHASE1_RECIPES } from '../systems/CraftingSystem.ts';
+import type { CraftingRecipe } from '../systems/CraftingSystem.ts';
 
 export interface HudState {
   acornHealth: number;
@@ -15,6 +16,13 @@ export interface HudState {
   isMounted: boolean;
   isFlying: boolean;
   tentBuilt: boolean;
+  sleepingBagPlaced: boolean;
+  coins: number;
+  day: number;
+  month: number;
+  phase: string;
+  isNight: boolean;
+  interior: 'none' | 'tent' | 'boot';
   contextPrompt: string;
   toastMessage: string;
 }
@@ -26,13 +34,18 @@ export class StorybookHUD {
 
   public bagOpen: boolean = false;
   public selectedBagSlot: number = 0;
+  public selectedRecipeIndex: number = 0;
+  public activeStorage: InventorySystem | null = null;
 
   // Hitboxes for mouse interactions in 1280x720 canvas coords
   private hotbarSlotRects: { x: number; y: number; w: number; h: number }[] = [];
-  private bagBtnRect = { x: 964, y: 644, w: 94, h: 58 };
-  private craftBtnRect = { x: 750, y: 468, w: 220, h: 42 };
-  private useItemBtnRect = { x: 310, y: 468, w: 185, h: 42 };
-  private closeBagBtnRect = { x: 960, y: 142, w: 32, h: 32 };
+  private bagBtnRect = { x: 964, y: 644, w: 102, h: 58 };
+  private notebookBtnRect = { x: 1074, y: 644, w: 102, h: 58 };
+  private craftBtnRect = { x: 742, y: 492, w: 232, h: 38 };
+  private useItemBtnRect = { x: 310, y: 486, w: 185, h: 40 };
+  private closeBagBtnRect = { x: 960, y: 122, w: 32, h: 32 };
+  private recipeRowRects: { x: number; y: number; w: number; h: number }[] = [];
+  private closeStorageBtnRect = { x: 868, y: 146, w: 32, h: 32 };
 
   constructor(app: GameApp, inventory: InventorySystem, crafting: CraftingSystem) {
     this.app = app;
@@ -44,15 +57,25 @@ export class StorybookHUD {
     px: number,
     py: number,
     callbacks: {
-      onEatBerry: () => void;
+      onEatFood: (id?: ItemId) => void;
       onFeedSparrow: () => void;
-      onCraftTent: () => void;
-      onPlaceTent: () => void;
+      onCraftRecipe: (recipe: CraftingRecipe) => void;
+      onPlaceItem: (id: 'tent_kit' | 'storage_box' | 'sleeping_bag') => void;
+      onOpenNotebook: () => void;
     }
   ): boolean {
-    // Check Bag toggle button next to hotbar
+    if (this.activeStorage) {
+      return this.handleStorageClick(px, py);
+    }
+
+    // Check Bag & Notebook toggle buttons next to hotbar
     if (this.inRect(px, py, this.bagBtnRect)) {
       this.bagOpen = !this.bagOpen;
+      return true;
+    }
+    if (this.inRect(px, py, this.notebookBtnRect)) {
+      this.bagOpen = false;
+      callbacks.onOpenNotebook();
       return true;
     }
 
@@ -75,7 +98,7 @@ export class StorybookHUD {
 
     // 10-slot bag grid clicks (2 rows x 5 cols)
     const gx0 = 310;
-    const gy0 = 225;
+    const gy0 = 205;
     const cell = 66;
     const gap = 12;
     for (let i = 0; i < this.inventory.bagSize; i++) {
@@ -85,7 +108,6 @@ export class StorybookHUD {
       const ry = gy0 + row * (cell + gap);
       if (px >= rx && px <= rx + cell && py >= ry && py <= ry + cell) {
         if (this.selectedBagSlot !== i) {
-          // Clicking another slot while holding Shift swaps, normal click selects
           if (this.app.input.isDown('ShiftLeft') || this.app.input.isDown('ShiftRight')) {
             this.inventory.swap(this.selectedBagSlot, i);
           }
@@ -100,29 +122,85 @@ export class StorybookHUD {
     if (this.inRect(px, py, this.useItemBtnRect)) {
       const slot = this.inventory.slots[this.selectedBagSlot];
       if (slot) {
-        if (slot.id === 'berry') callbacks.onEatBerry();
-        else if (slot.id === 'seed') callbacks.onFeedSparrow();
-        else if (slot.id === 'tent_kit') {
+        if (slot.id === 'berry' || slot.id === 'mushroom' || slot.id === 'pine_needle') {
+          callbacks.onEatFood(slot.id);
+        } else if (slot.id === 'seed') {
+          callbacks.onFeedSparrow();
+        } else if (slot.id === 'tent_kit' || slot.id === 'storage_box' || slot.id === 'sleeping_bag') {
           this.bagOpen = false;
-          callbacks.onPlaceTent();
+          callbacks.onPlaceItem(slot.id);
         }
       }
       return true;
     }
 
-    // Craft Leaf-and-Stick Tent button
+    // Selectable recipe list on right page
+    for (let i = 0; i < this.recipeRowRects.length; i++) {
+      if (this.inRect(px, py, this.recipeRowRects[i])) {
+        this.selectedRecipeIndex = i;
+        return true;
+      }
+    }
+
+    // Craft selected recipe button
     if (this.inRect(px, py, this.craftBtnRect)) {
-      callbacks.onCraftTent();
+      const recipe = PHASE1_RECIPES[this.selectedRecipeIndex];
+      if (recipe) callbacks.onCraftRecipe(recipe);
       return true;
     }
 
     // Absorb clicks inside modal bounds
-    if (px >= 275 && px <= 1005 && py >= 130 && py <= 545) {
+    if (px >= 275 && px <= 1005 && py >= 110 && py <= 555) {
       return true;
     }
 
-    // Clicking outside closes bag
     this.bagOpen = false;
+    return true;
+  }
+
+  private handleStorageClick(px: number, py: number): boolean {
+    const box = this.activeStorage!;
+    if (this.inRect(px, py, this.closeStorageBtnRect)) {
+      this.activeStorage = null;
+      return true;
+    }
+
+    // Top grid: Storage Box (5 slots)
+    const sx0 = 468;
+    const sy0 = 205;
+    const cell = 64;
+    const gap = 10;
+    for (let i = 0; i < box.bagSize; i++) {
+      const rx = sx0 + i * (cell + gap);
+      if (px >= rx && px <= rx + cell && py >= sy0 && py <= sy0 + cell) {
+        const slot = box.slots[i];
+        if (slot && this.inventory.add(slot.id, slot.count)) {
+          box.slots[i] = null;
+        }
+        return true;
+      }
+    }
+
+    // Bottom grid: Explorer Satchel (10 slots)
+    const bx0 = 468;
+    const by0 = 335;
+    for (let i = 0; i < this.inventory.bagSize; i++) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const rx = bx0 + col * (cell + gap);
+      const ry = by0 + row * (cell + gap);
+      if (px >= rx && px <= rx + cell && py >= ry && py <= ry + cell) {
+        const slot = this.inventory.slots[i];
+        if (slot && box.add(slot.id, slot.count)) {
+          this.inventory.slots[i] = null;
+        }
+        return true;
+      }
+    }
+
+    if (px < 370 || px > 915 || py < 135 || py > 535) {
+      this.activeStorage = null;
+    }
     return true;
   }
 
@@ -131,7 +209,7 @@ export class StorybookHUD {
   }
 
   public render(ctx: CanvasRenderingContext2D, state: HudState): void {
-    // 1. Top-Left: Acorn Status Card (Health + Hunger/Energy)
+    // 1. Top-Left: Acorn Status Card + Gold Coins pill
     this.renderParchmentStatusCard(ctx, {
       x: 22,
       y: 18,
@@ -146,8 +224,9 @@ export class StorybookHUD {
       bar2Ratio: state.acornHunger / state.acornMaxHunger,
       bar2Fill: '#d98829'
     });
+    this.renderCoinBadge(ctx, 22, 108, state.coins);
 
-    // 2. Top-Right: Maple Leaf Companion Status Card (Health + Energy)
+    // 2. Top-Right: Maple Leaf Companion Status Card
     this.renderParchmentStatusCard(ctx, {
       x: 1280 - 296,
       y: 18,
@@ -163,27 +242,58 @@ export class StorybookHUD {
       bar2Fill: '#e09f3e'
     });
 
-    // 3. Top-Center: Chapter 1 Autumn Objective Banner
+    // 3. Top-Center: Day / Night & Chapter 1 Objective Banner
     this.renderSeasonBanner(ctx, state);
 
-    // 4. Bottom 5-Slot Parchment Hotbar + Bag Button
+    // 4. Bottom 5-Slot Parchment Hotbar + Bag & Notebook Buttons
     this.renderHotbar(ctx);
 
     // 5. Contextual Interaction / Toast Prompt above hotbar
     const activeMsg = state.toastMessage || state.contextPrompt;
-    if (activeMsg && !this.bagOpen) {
+    if (activeMsg && !this.bagOpen && !this.activeStorage) {
       this.renderPromptBanner(ctx, activeMsg, !!state.toastMessage);
     }
 
     // 6. Controls whisper strip bottom-left
-    if (!this.bagOpen) {
-      this.renderControlsLegend(ctx);
+    if (!this.bagOpen && !this.activeStorage) {
+      this.renderControlsLegend(ctx, state.interior);
     }
 
     // 7. Full 10-Slot Bag & Crafting Journal Modal
     if (this.bagOpen) {
       this.renderBagModal(ctx);
     }
+
+    // 8. 5-Slot Storage Box Modal
+    if (this.activeStorage) {
+      this.renderStorageModal(ctx);
+    }
+  }
+
+  private renderCoinBadge(ctx: CanvasRenderingContext2D, x: number, y: number, coins: number): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(242, 227, 198, 0.94)';
+    ctx.strokeStyle = '#2b1b0e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, 114, 28, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Gold coin icon
+    ctx.fillStyle = '#e4af38';
+    ctx.strokeStyle = '#6e470c';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x + 17, y + 14, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = '700 12.5px "Lora", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${coins} Coins`, x + 31, y + 18);
+    ctx.restore();
   }
 
   private renderParchmentStatusCard(
@@ -204,13 +314,11 @@ export class StorybookHUD {
     }
   ): void {
     ctx.save();
-    // Drop shadow
     ctx.fillStyle = 'rgba(20, 12, 5, 0.42)';
     ctx.beginPath();
     ctx.roundRect(opts.x + 3, opts.y + 4, opts.w, opts.h, 10);
     ctx.fill();
 
-    // Warm hand-inked parchment plaque
     ctx.fillStyle = '#f2e3c6';
     ctx.strokeStyle = '#2b1b0e';
     ctx.lineWidth = 2.8;
@@ -219,14 +327,12 @@ export class StorybookHUD {
     ctx.fill();
     ctx.stroke();
 
-    // Inner ink hairline
     ctx.strokeStyle = 'rgba(120, 82, 42, 0.45)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(opts.x + 5, opts.y + 5, opts.w - 10, opts.h - 10, 7);
     ctx.stroke();
 
-    // Portrait medallion
     const px = opts.x + 36;
     const py = opts.y + opts.h / 2;
     ctx.fillStyle = '#e4cfa6';
@@ -248,13 +354,11 @@ export class StorybookHUD {
       ctx.restore();
     }
 
-    // Title
     ctx.fillStyle = '#2b1a0e';
     ctx.font = '700 14.5px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'left';
     ctx.fillText(opts.title, opts.x + 72, opts.y + 23);
 
-    // Bars
     this.drawInkBar(ctx, opts.x + 72, opts.y + 31, opts.w - 86, 15, opts.bar1Ratio, opts.bar1Fill, opts.bar1Label);
     this.drawInkBar(ctx, opts.x + 72, opts.y + 53, opts.w - 86, 15, opts.bar2Ratio, opts.bar2Fill, opts.bar2Label);
 
@@ -296,8 +400,8 @@ export class StorybookHUD {
   private renderSeasonBanner(ctx: CanvasRenderingContext2D, state: HudState): void {
     const cx = 640;
     const y = 18;
-    const w = 360;
-    const h = 56;
+    const w = 410;
+    const h = 58;
 
     ctx.save();
     ctx.fillStyle = 'rgba(242, 227, 198, 0.94)';
@@ -308,27 +412,42 @@ export class StorybookHUD {
     ctx.fill();
     ctx.stroke();
 
+    // Sun / Moon dot
+    ctx.fillStyle = state.isNight ? '#3d4c8a' : '#e09d2c';
+    ctx.strokeStyle = '#2b1b0e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx - w / 2 + 20, y + 20, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.fillStyle = '#2b1a0e';
-    ctx.font = '700 15px "Cormorant Garamond", Georgia, serif';
+    ctx.font = '700 14.5px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText('CHAPTER I  •  AUTUMN CLEARING', cx, y + 22);
+    ctx.fillText(`CHAPTER I: FALL  •  DAY ${state.day}/15  •  ${state.phase.toUpperCase()}`, cx + 6, y + 23);
 
-    const leaves = this.inventory.count('leaf');
     const sticks = this.inventory.count('stick');
+    const leaves = this.inventory.count('leaf');
+    const grass = this.inventory.count('grass');
     const hasTentKit = this.inventory.count('tent_kit') > 0;
+    const hasBagKit = this.inventory.count('sleeping_bag') > 0;
 
-    let goalText = `Shelter Goal: ${Math.min(2, leaves)}/2 Leaves  •  ${Math.min(3, sticks)}/3 Sticks`;
-    if (state.tentBuilt) {
-      goalText = '✓ Leaf-and-Stick Tent Pitched! Rest or explore.';
+    let goalText = `Tent: ${Math.min(5, sticks)}/5 Sticks • ${Math.min(8, leaves)}/8 Leaves • ${Math.min(2, grass)}/2 Grass`;
+    if (state.tentBuilt && state.sleepingBagPlaced) {
+      goalText = '✓ Shelter & Sleeping Bag ready! Gather winter supplies.';
+    } else if (state.tentBuilt && hasBagKit) {
+      goalText = 'Enter your Tent [E] and place your Sleeping Bag!';
+    } else if (state.tentBuilt) {
+      goalText = 'Tent pitched! Craft a Sleeping Bag [Tab] to sleep.';
     } else if (hasTentKit) {
       goalText = 'Tent Ready! Select in Hotbar & press [E] to pitch.';
-    } else if (leaves >= 2 && sticks >= 3) {
+    } else if (sticks >= 5 && leaves >= 8 && grass >= 2) {
       goalText = 'Materials Ready! Open Bag [Tab / I] to craft Tent!';
     }
 
-    ctx.fillStyle = state.tentBuilt ? '#2f6627' : '#6e471b';
+    ctx.fillStyle = state.tentBuilt && state.sleepingBagPlaced ? '#2f6627' : '#6e471b';
     ctx.font = '600 12px "Lora", Georgia, serif';
-    ctx.fillText(goalText, cx, y + 42);
+    ctx.fillText(goalText, cx, y + 44);
     ctx.restore();
   }
 
@@ -337,13 +456,12 @@ export class StorybookHUD {
     const gap = 10;
     const count = this.inventory.hotbarSize;
     const totalW = count * slotSize + (count - 1) * gap;
-    const startX = (1280 - totalW) / 2 - 48;
+    const startX = (1280 - totalW) / 2 - 92;
     const y = 644;
 
     this.hotbarSlotRects = [];
 
     ctx.save();
-    // Backing wooden/parchment tray
     ctx.fillStyle = 'rgba(43, 27, 14, 0.88)';
     ctx.strokeStyle = '#241509';
     ctx.lineWidth = 3;
@@ -365,7 +483,6 @@ export class StorybookHUD {
       ctx.fill();
       ctx.stroke();
 
-      // Slot number 1..5
       ctx.fillStyle = '#5c3c1e';
       ctx.font = '700 11px "Lora", Georgia, serif';
       ctx.textAlign = 'left';
@@ -381,25 +498,38 @@ export class StorybookHUD {
       }
     }
 
-    // Bag + Craft button right next to hotbar
-    this.bagBtnRect = { x: startX + totalW + 22, y, w: 108, h: slotSize };
-    const b = this.bagBtnRect;
-    ctx.fillStyle = this.bagOpen ? '#f8ebd0' : '#e6d2ad';
+    // Bag + Craft button
+    this.bagBtnRect = { x: startX + totalW + 20, y, w: 102, h: slotSize };
+    this.drawTrayBtn(ctx, this.bagBtnRect, 'BAG & CRAFT', '[Tab / I]', this.bagOpen);
+
+    // Notebook button
+    this.notebookBtnRect = { x: startX + totalW + 130, y, w: 102, h: slotSize };
+    this.drawTrayBtn(ctx, this.notebookBtnRect, 'NOTEBOOK', '[N] • [M] Map', false);
+    ctx.restore();
+  }
+
+  private drawTrayBtn(
+    ctx: CanvasRenderingContext2D,
+    r: { x: number; y: number; w: number; h: number },
+    title: string,
+    sub: string,
+    active: boolean
+  ): void {
+    ctx.fillStyle = active ? '#f8ebd0' : '#e6d2ad';
     ctx.strokeStyle = '#2b1b0e';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 10);
+    ctx.roundRect(r.x, r.y, r.w, r.h, 10);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = '#2b1a0e';
-    ctx.font = '700 14px "Cormorant Garamond", Georgia, serif';
+    ctx.font = '700 13px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText('BAG & CRAFT', b.x + b.w / 2, b.y + 27);
+    ctx.fillText(title, r.x + r.w / 2, r.y + 26);
     ctx.fillStyle = '#6e471b';
-    ctx.font = '600 11px "Lora", Georgia, serif';
-    ctx.fillText('[Tab / I]', b.x + b.w / 2, b.y + 45);
-    ctx.restore();
+    ctx.font = '600 10.5px "Lora", Georgia, serif';
+    ctx.fillText(sub, r.x + r.w / 2, r.y + 44);
   }
 
   private drawItemSpriteInBox(
@@ -442,11 +572,11 @@ export class StorybookHUD {
     ctx.restore();
   }
 
-  private renderControlsLegend(ctx: CanvasRenderingContext2D): void {
+  private renderControlsLegend(ctx: CanvasRenderingContext2D, interior: 'none' | 'tent' | 'boot'): void {
     ctx.save();
     const x = 22;
     const y = 636;
-    const w = 310;
+    const w = 328;
     const h = 68;
 
     ctx.fillStyle = 'rgba(34, 22, 13, 0.84)';
@@ -458,11 +588,17 @@ export class StorybookHUD {
     ctx.stroke();
 
     ctx.fillStyle = '#f2e3c6';
-    ctx.font = '600 11.5px "Lora", Georgia, serif';
+    ctx.font = '600 11px "Lora", Georgia, serif';
     ctx.textAlign = 'left';
-    ctx.fillText('[WASD] Move   •   [E] Gather / Talk / Pitch Tent', x + 12, y + 21);
-    ctx.fillText('[C] Summon Maple Leaf   •   [Space] Mount & Fly', x + 12, y + 40);
-    ctx.fillText('[R] Eat   •   [F] Feed Seeds   •   [Tab] Bag   •   [M] Map', x + 12, y + 58);
+    if (interior !== 'none') {
+      ctx.fillText('[WASD] Walk Inside   •   [E] Use / Place / Exit', x + 12, y + 22);
+      ctx.fillText('[Tab] Bag & Craft   •   [N] Notebook   •   [M] Map', x + 12, y + 41);
+      ctx.fillText('[Esc] Step Outside', x + 12, y + 59);
+    } else {
+      ctx.fillText('[WASD] Move   •   [E] Gather / Enter / Talk', x + 12, y + 21);
+      ctx.fillText('[C] Summon Maple Leaf   •   [Space] Mount & Fly', x + 12, y + 40);
+      ctx.fillText('[R] Eat/Tea  •  [F] Feed  •  [Tab] Bag  •  [N] Notes  •  [M] Map', x + 12, y + 58);
+    }
     ctx.restore();
   }
 
@@ -472,11 +608,10 @@ export class StorybookHUD {
     ctx.fillRect(0, 0, 1280, 720);
 
     const mx = 275;
-    const my = 130;
+    const my = 110;
     const mw = 730;
-    const mh = 415;
+    const mh = 445;
 
-    // Illustrated storybook spread
     ctx.fillStyle = '#f3e4c6';
     ctx.strokeStyle = '#2b1b0e';
     ctx.lineWidth = 3.5;
@@ -485,7 +620,6 @@ export class StorybookHUD {
     ctx.fill();
     ctx.stroke();
 
-    // Inner border & center book crease
     ctx.strokeStyle = '#9c7338';
     ctx.lineWidth = 1.3;
     ctx.beginPath();
@@ -494,7 +628,6 @@ export class StorybookHUD {
     ctx.lineTo(718, my + mh - 24);
     ctx.stroke();
 
-    // Close X button
     const cb = this.closeBagBtnRect;
     ctx.fillStyle = '#dcc397';
     ctx.strokeStyle = '#2b1b0e';
@@ -508,17 +641,17 @@ export class StorybookHUD {
     ctx.textAlign = 'center';
     ctx.fillText('✕', cb.x + cb.w / 2, cb.y + 24);
 
-    // LEFT PAGE: 10-Slot Bag (stack size 30)
+    // LEFT PAGE: 10-Slot Bag
     ctx.fillStyle = '#2b1a0e';
     ctx.font = '700 22px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'left';
-    ctx.fillText('EXPLORER SATCHEL (10 SLOTS)', 310, 174);
+    ctx.fillText('EXPLORER SATCHEL (10 SLOTS)', 310, 154);
     ctx.fillStyle = '#6e471b';
-    ctx.font = 'italic 12.5px "Lora", Georgia, serif';
-    ctx.fillText('Slots 1–5 appear on your hotbar. Hold Shift + Click to swap slots.', 310, 198);
+    ctx.font = 'italic 12px "Lora", Georgia, serif';
+    ctx.fillText('Slots 1–5 appear on your hotbar. Shift + Click swaps slots.', 310, 178);
 
     const gx0 = 310;
-    const gy0 = 225;
+    const gy0 = 205;
     const cell = 66;
     const gap = 12;
 
@@ -552,20 +685,20 @@ export class StorybookHUD {
       }
     }
 
-    // Selected slot inspection panel
     const sel = this.inventory.slots[this.selectedBagSlot];
     if (sel) {
       const def = ITEMS[sel.id];
       ctx.fillStyle = '#2b1a0e';
       ctx.font = '700 16px "Cormorant Garamond", Georgia, serif';
       ctx.textAlign = 'left';
-      ctx.fillText(`${def.name}  (×${sel.count})`, 310, 405);
+      ctx.fillText(`${def.name}  (×${sel.count})`, 310, 385);
 
       ctx.fillStyle = '#4f3319';
       ctx.font = '12.5px "Lora", Georgia, serif';
-      this.drawSimpleWrap(ctx, def.description, 310, 426, 380, 17);
+      this.drawSimpleWrap(ctx, def.description, 310, 408, 380, 17);
 
-      if (sel.id === 'berry' || sel.id === 'seed' || sel.id === 'tent_kit') {
+      const usable = sel.id === 'berry' || sel.id === 'mushroom' || sel.id === 'pine_needle' || sel.id === 'seed' || sel.id === 'tent_kit' || sel.id === 'storage_box' || sel.id === 'sleeping_bag';
+      if (usable) {
         const ub = this.useItemBtnRect;
         ctx.fillStyle = '#3b2615';
         ctx.strokeStyle = '#1b1008';
@@ -579,55 +712,76 @@ export class StorybookHUD {
         ctx.font = '600 13px "Lora", Georgia, serif';
         ctx.textAlign = 'center';
         const btnTxt =
-          sel.id === 'berry'
-            ? 'Eat Berry (+28)'
-            : sel.id === 'seed'
-              ? 'Feed Maple Leaf'
-              : 'Pitch Tent [E]';
-        ctx.fillText(btnTxt, ub.x + ub.w / 2, ub.y + 26);
+          sel.id === 'berry' ? 'Eat Berry (+28)'
+            : sel.id === 'mushroom' ? 'Eat Mushroom (+22)'
+              : sel.id === 'pine_needle' ? 'Sip Pine Tea (+14)'
+                : sel.id === 'seed' ? 'Feed Maple Leaf'
+                  : sel.id === 'tent_kit' ? 'Pitch Tent [E]'
+                    : sel.id === 'storage_box' ? 'Place Box (in Tent)'
+                      : 'Place Bag (in Tent)';
+        ctx.fillText(btnTxt, ub.x + ub.w / 2, ub.y + 25);
       }
     } else {
       ctx.fillStyle = '#7a5c3c';
       ctx.font = 'italic 13px "Lora", Georgia, serif';
       ctx.textAlign = 'left';
-      ctx.fillText('Empty satchel pocket — gather berries, seeds, sticks & oak leaves.', 310, 425);
+      ctx.fillText('Empty satchel pocket — gather materials & food in the woods.', 310, 405);
     }
 
-    // RIGHT PAGE: Settlement Crafting (Leaf-and-Stick Tent)
-    const recipe = PHASE1_RECIPES[0];
+    // RIGHT PAGE: Chapter 1 Crafting (5 Recipes)
     const rx = 740;
     ctx.fillStyle = '#2b1a0e';
     ctx.font = '700 18.5px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'left';
-    ctx.fillText('WOODLAND CRAFTING', rx, 171);
+    ctx.fillText('CHAPTER 1 CRAFTING', rx, 152);
 
-    // Tent illustration preview
-    ctx.fillStyle = '#e7d3ad';
-    ctx.strokeStyle = '#3a2412';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.roundRect(rx, 192, 232, 128, 10);
-    ctx.fill();
-    ctx.stroke();
-    this.drawItemSpriteInBox(ctx, 'tent_kit', rx + 42, 198, 148, 116);
+    this.recipeRowRects = [];
+    for (let i = 0; i < PHASE1_RECIPES.length; i++) {
+      const r = PHASE1_RECIPES[i];
+      const ry = 170 + i * 38;
+      const rect = { x: rx, y: ry, w: 235, h: 33 };
+      this.recipeRowRects.push(rect);
+      const active = i === this.selectedRecipeIndex;
+      const ready = this.crafting.canCraft(r);
 
-    ctx.fillStyle = '#2b1a0e';
-    ctx.font = '700 17px "Cormorant Garamond", Georgia, serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(recipe.name, rx, 344);
+      ctx.fillStyle = active ? '#fbf1dc' : '#e6d1aa';
+      ctx.strokeStyle = active ? '#b86f1b' : '#5e4020';
+      ctx.lineWidth = active ? 2.4 : 1.3;
+      ctx.beginPath();
+      ctx.roundRect(rect.x, rect.y, rect.w, rect.h, 7);
+      ctx.fill();
+      ctx.stroke();
 
+      this.drawItemSpriteInBox(ctx, r.outputId, rect.x + 6, rect.y + 4, 25, 25);
+      ctx.fillStyle = '#2b1a0e';
+      ctx.font = `${active ? '700' : '600'} 12.5px "Lora", Georgia, serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(r.name, rect.x + 38, rect.y + 21);
+
+      if (ready) {
+        ctx.fillStyle = '#2b6b24';
+        ctx.font = '700 12px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('✓', rect.x + rect.w - 8, rect.y + 21);
+      }
+    }
+
+    const recipe = PHASE1_RECIPES[this.selectedRecipeIndex] || PHASE1_RECIPES[0];
     ctx.fillStyle = '#4f3319';
-    ctx.font = '12px "Lora", Georgia, serif';
-    this.drawSimpleWrap(ctx, recipe.description, rx, 364, 234, 16);
+    ctx.font = '11.5px "Lora", Georgia, serif';
+    ctx.textAlign = 'left';
+    this.drawSimpleWrap(ctx, recipe.description, rx, 376, 236, 15);
 
-    // Ingredients status
-    const leaves = this.inventory.count('leaf');
-    const sticks = this.inventory.count('stick');
-    ctx.font = '700 13px "Lora", Georgia, serif';
-    ctx.fillStyle = leaves >= 2 ? '#296322' : '#9c2d23';
-    ctx.fillText(`${leaves >= 2 ? '✓' : '○'} Oak Leaves: ${leaves} / 2`, rx, 430);
-    ctx.fillStyle = sticks >= 3 ? '#296322' : '#9c2d23';
-    ctx.fillText(`${sticks >= 3 ? '✓' : '○'} Dry Sticks: ${sticks} / 3`, rx, 452);
+    // Ingredients list
+    let iy = 428;
+    ctx.font = '700 12px "Lora", Georgia, serif';
+    for (const ing of recipe.ingredients) {
+      const have = this.inventory.count(ing.id);
+      const ok = have >= ing.required;
+      ctx.fillStyle = ok ? '#296322' : '#9c2d23';
+      ctx.fillText(`${ok ? '✓' : '○'} ${ITEMS[ing.id].name}: ${have} / ${ing.required}`, rx, iy);
+      iy += 18;
+    }
 
     const canCraft = this.crafting.canCraft(recipe);
     const cbRect = this.craftBtnRect;
@@ -640,9 +794,100 @@ export class StorybookHUD {
     ctx.stroke();
 
     ctx.fillStyle = canCraft ? '#fdf6e7' : '#594834';
-    ctx.font = '700 14px "Lora", Georgia, serif';
+    ctx.font = '700 13.5px "Lora", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText(canCraft ? 'Weave Leaf Tent' : 'Need 2 Leaves & 3 Sticks', cbRect.x + cbRect.w / 2, cbRect.y + 26);
+    ctx.fillText(canCraft ? `Craft ${recipe.name}` : 'Gather Missing Materials', cbRect.x + cbRect.w / 2, cbRect.y + 24);
+
+    ctx.restore();
+  }
+
+  private renderStorageModal(ctx: CanvasRenderingContext2D): void {
+    const box = this.activeStorage!;
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 11, 5, 0.62)';
+    ctx.fillRect(0, 0, 1280, 720);
+
+    const mx = 370;
+    const my = 135;
+    const mw = 545;
+    const mh = 400;
+
+    ctx.fillStyle = '#f3e4c6';
+    ctx.strokeStyle = '#2b1b0e';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(mx, my, mw, mh, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    const cb = this.closeStorageBtnRect;
+    ctx.fillStyle = '#dcc397';
+    ctx.strokeStyle = '#2b1b0e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(cb.x, cb.y, cb.w, cb.h, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2b1b0e';
+    ctx.font = '700 18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('✕', cb.x + cb.w / 2, cb.y + 23);
+
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = '700 20px "Cormorant Garamond", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('STORAGE BOX (5 SLOTS) — Click item to take', 404, 178);
+
+    const cell = 64;
+    const gap = 10;
+    const sx0 = 468;
+    const sy0 = 205;
+    for (let i = 0; i < box.bagSize; i++) {
+      const rx = sx0 + i * (cell + gap);
+      ctx.fillStyle = '#e6d1aa';
+      ctx.strokeStyle = '#3a2412';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(rx, sy0, cell, cell, 8);
+      ctx.fill();
+      ctx.stroke();
+      const slot = box.slots[i];
+      if (slot) {
+        this.drawItemSpriteInBox(ctx, slot.id, rx + 8, sy0 + 8, cell - 16, cell - 16);
+        ctx.fillStyle = '#2b1a0e';
+        ctx.font = '700 12px "Lora", Georgia, serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${slot.count}`, rx + cell - 5, sy0 + cell - 5);
+      }
+    }
+
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = '700 18px "Cormorant Garamond", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('YOUR SATCHEL — Click item to store', 404, 314);
+
+    const by0 = 335;
+    for (let i = 0; i < this.inventory.bagSize; i++) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const rx = sx0 + col * (cell + gap);
+      const ry = by0 + row * (cell + gap);
+      ctx.fillStyle = '#e6d1aa';
+      ctx.strokeStyle = '#3a2412';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, cell, cell, 8);
+      ctx.fill();
+      ctx.stroke();
+      const slot = this.inventory.slots[i];
+      if (slot) {
+        this.drawItemSpriteInBox(ctx, slot.id, rx + 8, ry + 8, cell - 16, cell - 16);
+        ctx.fillStyle = '#2b1a0e';
+        ctx.font = '700 12px "Lora", Georgia, serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${slot.count}`, rx + cell - 5, ry + cell - 5);
+      }
+    }
 
     ctx.restore();
   }

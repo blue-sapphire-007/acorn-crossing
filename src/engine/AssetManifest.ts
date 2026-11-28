@@ -38,5 +38,19 @@ export const ASSET_MANIFEST: AssetDefinition[] = [
   { key: 'npc_claud', url: './assets/npc_claud.png' },
   { key: 'npc_sweetpea', url: './assets/npc_sweetpea.png' },
   { key: 'sweetpea_wagon', url: './assets/sweetpea_wagon.png' },
-  { key: 'post_sign', url: './assets/post_sign.png' }
+  { key: 'post_sign', url: './assets/post_sign.png' },
+
+  // Chapter 1 materials & crafted items
+  { key: 'grass_tuft', url: './assets/grass_tuft.png' },
+  { key: 'stone_cluster', url: './assets/stone_cluster.png' },
+  { key: 'pinecone', url: './assets/pinecone.png' },
+  { key: 'pine_needles', url: './assets/pine_needles.png' },
+  { key: 'storage_box', url: './assets/storage_box.png' },
+  { key: 'rough_cloth', url: './assets/rough_cloth.png' },
+  { key: 'rough_blanket', url: './assets/rough_blanket.png' },
+  { key: 'sleeping_bag', url: './assets/sleeping_bag.png' },
+
+  // Enterable interiors
+  { key: 'tent_interior_bg', url: './assets/tent_interior_bg.jpg' },
+  { key: 'boot_interior_bg', url: './assets/boot_interior_bg.jpg' }
 ];

@@ -1,4 +1,18 @@
-export type ItemId = 'berry' | 'seed' | 'leaf' | 'stick' | 'tent_kit';
+export type ItemId =
+  | 'berry'
+  | 'seed'
+  | 'leaf'
+  | 'stick'
+  | 'grass'
+  | 'stone'
+  | 'pinecone'
+  | 'mushroom'
+  | 'pine_needle'
+  | 'tent_kit'
+  | 'storage_box'
+  | 'rough_cloth'
+  | 'rough_blanket'
+  | 'sleeping_bag';
 
 export interface ItemDef {
   id: ItemId;
@@ -13,7 +27,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   berry: {
     id: 'berry',
     name: 'Woodland Berries',
-    description: 'Plump crimson berries gathered from the clearing edge. Restores Acorn hunger (+28).',
+    description: 'Plump crimson berries gathered from bushes. Restores Acorn hunger (+28).',
     textureKey: 'berry_bush',
     maxStack: 30,
     actionHint: 'Press [R] or click Use to eat (+28 Hunger)'
@@ -21,32 +35,99 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   seed: {
     id: 'seed',
     name: 'Golden Grass Seeds',
-    description: 'Sun-ripened wild grass seeds. Maple Leaf’s favorite meal (+35 Companion Energy).',
+    description: 'Sun-ripened wild grass seeds. Maple Leaf’s favorite meal (+35 Energy).',
     textureKey: 'seed_grass',
     maxStack: 30,
     actionHint: 'Press [F] near Maple Leaf to feed (+35 Energy)'
   },
+  mushroom: {
+    id: 'mushroom',
+    name: 'Woodland Mushroom',
+    description: 'Earthy forest mushrooms. Edible raw (+22 Hunger, +6 Health).',
+    textureKey: 'mushroom_log',
+    maxStack: 30,
+    actionHint: 'Press [R] or click Use to eat (+22 Hunger)'
+  },
+  pine_needle: {
+    id: 'pine_needle',
+    name: 'Pine Needles',
+    description: 'Fragrant evergreen needles — steep into warm pine-needle tea (+14 Hunger, +12 Health).',
+    textureKey: 'pine_needles',
+    maxStack: 30,
+    actionHint: 'Press [R] or click Use to sip Pine Tea'
+  },
   leaf: {
     id: 'leaf',
     name: 'Fallen Oak Leaf',
-    description: 'A broad, sturdy golden-ochre oak leaf. Collect 2 leaves + 3 sticks for a tent.',
+    description: 'Broad, sturdy golden-ochre oak leaf used to build tents and sleeping bags.',
     textureKey: 'oak_leaf',
     maxStack: 30
   },
   stick: {
     id: 'stick',
     name: 'Dry Oak Stick',
-    description: 'Seasoned fallen branch segment. Collect 3 sticks + 2 leaves to build shelter.',
+    description: 'Seasoned fallen branch segment used for tents, storage boxes, and tools.',
     textureKey: 'fallen_stick',
+    maxStack: 30
+  },
+  grass: {
+    id: 'grass',
+    name: 'Tall Meadow Grass',
+    description: 'Tough golden grass blades. Used for tents, storage boxes, and weaving rough cloth.',
+    textureKey: 'grass_tuft',
+    maxStack: 30
+  },
+  stone: {
+    id: 'stone',
+    name: 'Forest Stone',
+    description: 'Smooth mossy pebbles and stones gathered for sturdy building projects.',
+    textureKey: 'stone_cluster',
+    maxStack: 30
+  },
+  pinecone: {
+    id: 'pinecone',
+    name: 'Pinecone',
+    description: 'A sturdy woodland pinecone. Might come in handy later!',
+    textureKey: 'pinecone',
     maxStack: 30
   },
   tent_kit: {
     id: 'tent_kit',
     name: 'Leaf-and-Stick Tent',
-    description: 'A cozy A-frame shelter woven from 2 oak leaves and 3 sturdy sticks.',
+    description: 'A cozy shelter woven from 5 sticks, 8 leaves, and 2 grass. Enter it to rest!',
     textureKey: 'leaf_tent',
     maxStack: 5,
     actionHint: 'Press [E] in the open clearing to pitch your tent!'
+  },
+  storage_box: {
+    id: 'storage_box',
+    name: 'Storage Box',
+    description: 'Hand-lashed wooden chest with 5 storage slots that work just like your bag.',
+    textureKey: 'storage_box',
+    maxStack: 5,
+    actionHint: 'Enter your tent and press [E] to place your Storage Box!'
+  },
+  rough_cloth: {
+    id: 'rough_cloth',
+    name: 'Rough Cloth',
+    description: 'Coarse cloth woven from 10 tufts of meadow grass. Used to make blankets.',
+    textureKey: 'rough_cloth',
+    maxStack: 30
+  },
+  rough_blanket: {
+    id: 'rough_blanket',
+    name: 'Rough Blanket',
+    description: 'A thick, warm blanket stitched from 4 rough cloth. Used to make a sleeping bag.',
+    textureKey: 'rough_blanket',
+    maxStack: 10
+  },
+  sleeping_bag: {
+    id: 'sleeping_bag',
+    name: 'Sleeping Bag',
+    description: 'Cozy leaf-lined sleeping bag. Place it inside your tent to sleep until morning.',
+    textureKey: 'sleeping_bag',
+    maxStack: 5,
+    actionHint: 'Enter your tent and press [E] to place your Sleeping Bag!'
   }
 };
 
@@ -56,16 +137,19 @@ export interface BagSlot {
 }
 
 export class InventorySystem {
-  public readonly bagSize: number = 10;
+  public readonly bagSize: number;
   public readonly hotbarSize: number = 5;
   public readonly slots: (BagSlot | null)[];
   public activeHotbarIndex: number = 0;
 
-  constructor() {
+  constructor(bagSize: number = 10, starterItems: boolean = true) {
+    this.bagSize = bagSize;
     this.slots = new Array(this.bagSize).fill(null);
-    // Starter provisions from Valley Oak Metropolis before the storm
-    this.add('berry', 3);
-    this.add('seed', 3);
+    if (starterItems) {
+      // Starter provisions from Valley Oak Metropolis before the storm
+      this.add('berry', 3);
+      this.add('seed', 3);
+    }
   }
 
   public add(id: ItemId, amount: number = 1): boolean {
