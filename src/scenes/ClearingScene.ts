@@ -2,9 +2,10 @@ import { GameApp } from '../engine/GameApp.ts';
 import type { Scene } from '../engine/GameApp.ts';
 import { InventorySystem, ITEMS } from '../systems/InventorySystem.ts';
 import type { BagSlot, ItemId } from '../systems/InventorySystem.ts';
-import { CraftingSystem, PHASE1_RECIPES } from '../systems/CraftingSystem.ts';
+import { CraftingSystem, PHASE1_RECIPES, PHASE2_RECIPES } from '../systems/CraftingSystem.ts';
 import type { CraftingRecipe } from '../systems/CraftingSystem.ts';
 import { StorybookHUD } from '../ui/StorybookHUD.ts';
+import type { PlaceableItemId } from '../ui/StorybookHUD.ts';
 import { FogOfWar } from '../systems/FogOfWar.ts';
 import { CollageMap } from '../ui/CollageMap.ts';
 import { NotebookModal } from '../ui/NotebookModal.ts';
@@ -15,7 +16,7 @@ import type { Blocker } from '../world/WorldLayout.ts';
 
 interface WorldProp {
   id: string;
-  kind: 'forage' | 'scenery' | 'tent' | 'npc';
+  kind: 'forage' | 'scenery' | 'tent' | 'npc' | 'campfire' | 'mailbox';
   itemType?: ItemId;
   textureKey: string;
   x: number;
@@ -79,6 +80,13 @@ const CLAUD_LINES = [
   "Claud: \"Come back when you're ready to build proper shelter — I still remember a trick or two for making useful things.\""
 ];
 
+const CLAUD_CHAPTER2_TIPS = [
+  "Claud: \"Take that Flimsy Shovel up to the base of the giant oak tree here and press [E] to hollow out your Basic House!\"",
+  "Claud: \"Once the oak base is hollowed out, open [Tab] → Chapter 2 to craft a Flimsy Door (10 Sticks, 5 Grass) and fit it on!\"",
+  "Claud: \"A Campfire (10 Stone, 6 Sticks) keeps the winter chill off your shell — and lets you roast Grilled Mushrooms right beside it!\"",
+  "Claud: \"That Flimsy Axe helps you chop an extra stick whenever you gather sticks, and a Big Box holds 10 full stacks!\""
+];
+
 const TENT_BOUNDS = { minX: 430, maxX: 850, minY: 350, maxY: 540 } as const;
 
 const TENT_SLEEPING_BAG = {
@@ -93,6 +101,32 @@ const TENT_STORAGE_BOX = {
   y: 420,
   // Covers the full storage basket footprint up to the back/right tent walls so Acorn cannot walk through or under it
   blocker: { kind: 'rect' as const, x: 678, y: 320, w: 182, h: 118 }
+};
+
+const TENT_BIG_BOX = {
+  x: 642,
+  y: 382,
+  blocker: { kind: 'rect' as const, x: 582, y: 320, w: 120, h: 78 }
+};
+
+const HOUSE_BOUNDS = { minX: 375, maxX: 905, minY: 380, maxY: 595 } as const;
+
+const HOUSE_SLEEPING_BAG = {
+  x: 465,
+  y: 478,
+  blocker: { kind: 'rect' as const, x: 360, y: 382, w: 192, h: 112 }
+};
+
+const HOUSE_STORAGE_BOX = {
+  x: 615,
+  y: 422,
+  blocker: { kind: 'rect' as const, x: 545, y: 345, w: 135, h: 92 }
+};
+
+const HOUSE_BIG_BOX = {
+  x: 825,
+  y: 486,
+  blocker: { kind: 'rect' as const, x: 745, y: 392, w: 175, h: 110 }
 };
 
 /** Normalized (u, v) polygon tracing the braided front rim and exterior front wall of storage_box.png. */
@@ -110,6 +144,21 @@ const STORAGE_BOX_FRONT_RIM: readonly [number, number][] = [
   [0.900, 0.328],
   [0.957, 0.268],
   [1.000, 0.240],
+  [1.000, 1.000],
+  [0.000, 1.000]
+];
+
+/** Normalized (u, v) polygon tracing the front braided rim & exterior walls of big_box.png (520x430). */
+const BIG_BOX_FRONT_RIM: readonly [number, number][] = [
+  [0.000, 0.330],
+  [0.035, 0.350],
+  [0.180, 0.435],
+  [0.330, 0.520],
+  [0.435, 0.562],
+  [0.560, 0.495],
+  [0.740, 0.390],
+  [0.920, 0.285],
+  [1.000, 0.235],
   [1.000, 1.000],
   [0.000, 1.000]
 ];
@@ -140,6 +189,20 @@ const STORAGE_BOX_ITEM_LAYOUTS: Record<number, readonly [number, number, number,
     [0.62, 0.35, 0.44, 0.09]
   ]
 };
+
+/** Normalized interior positions for up to 10 stored stacks inside big_box.png. */
+const BIG_BOX_ITEM_SLOTS: readonly [number, number, number, number][] = [
+  [0.54, 0.23, 0.34, 0.04],
+  [0.36, 0.29, 0.34, -0.10],
+  [0.70, 0.27, 0.33, 0.12],
+  [0.24, 0.36, 0.33, -0.14],
+  [0.48, 0.35, 0.35, -0.03],
+  [0.64, 0.37, 0.34, 0.08],
+  [0.79, 0.31, 0.31, 0.14],
+  [0.34, 0.43, 0.34, -0.08],
+  [0.54, 0.44, 0.34, 0.05],
+  [0.44, 0.48, 0.33, -0.04]
+];
 
 export class ClearingScene implements Scene {
   public readonly key = 'ClearingScene';
@@ -208,20 +271,34 @@ export class ClearingScene implements Scene {
   private tentPos: { x: number; y: number } | null = null;
   private sleepingBagPlaced: boolean = false;
   private storageBoxPlaced: boolean = false;
+  private bigBoxPlaced: boolean = false;
   private storageInventory!: InventorySystem;
+  private bigStorageInventory!: InventorySystem;
   private coins: number = 30;
   private metClaud: boolean = false;
   private visitedBoot: boolean = false;
-  private interior: 'none' | 'tent' | 'boot' = 'none';
+  private interior: 'none' | 'tent' | 'boot' | 'house' = 'none';
   private savedOutdoorPos: { x: number; y: number } = { x: POINTS.playerStart.x, y: POINTS.playerStart.y };
   private toastMessage: string = '';
   private toastTimer: number = 0;
   private sceneTime: number = 0;
   private discovered: Set<string> = new Set(['home']);
   private claudLineIndex: number = 0;
+  private claudChapter2TipIndex: number = 0;
   private hotspots: Hotspot[] = [];
 
-  /** Story progression flags. Sweetpea only arrives later in the game. */
+  // Storyline progression state (Chapters 1 → 2 → 3 per slideshow)
+  private chapter2RecipesUnlocked: boolean = false;
+  private claudVisitingClearing: boolean = false;
+  private claudChapter2Gifted: boolean = false;
+  private treeHollowed: boolean = false;
+  private basicHouseBuilt: boolean = false;
+  private campfirePos: { x: number; y: number } | null = null;
+  private coldWarned: boolean = false;
+  private claudSpringTalked: boolean = false;
+  private mailboxPlaced: boolean = false;
+
+  /** Story progression flags. Sweetpea arrives in Chapter 3: Spring (or ?sweetpea=1). */
   private storyFlags = {
     sweetpeaArrived: false
   };
@@ -233,6 +310,7 @@ export class ClearingScene implements Scene {
   public enter(): void {
     this.inventory = new InventorySystem(10, true);
     this.storageInventory = new InventorySystem(5, false);
+    this.bigStorageInventory = new InventorySystem(10, false);
     this.crafting = new CraftingSystem(this.inventory);
     this.hud = new StorybookHUD(this.app, this.inventory, this.crafting);
     this.background = new WorldBackground(this.app);
@@ -245,6 +323,7 @@ export class ClearingScene implements Scene {
     this.tentPos = null;
     this.sleepingBagPlaced = false;
     this.storageBoxPlaced = false;
+    this.bigBoxPlaced = false;
     this.coins = 30;
     this.metClaud = false;
     this.visitedBoot = false;
@@ -256,13 +335,28 @@ export class ClearingScene implements Scene {
     this.snowPatches = [];
     this.discovered = new Set(['home']);
     this.claudLineIndex = 0;
+    this.claudChapter2TipIndex = 0;
+    this.chapter2RecipesUnlocked = false;
+    this.claudVisitingClearing = false;
+    this.claudChapter2Gifted = false;
+    this.treeHollowed = false;
+    this.basicHouseBuilt = false;
+    this.campfirePos = null;
+    this.coldWarned = false;
+    this.claudSpringTalked = false;
+    this.mailboxPlaced = false;
 
-    // Debug / later-chapter hooks: ?sweetpea=1, ?winter=1, ?day=15
+    // Debug / later-chapter hooks: ?sweetpea=1, ?winter=1, ?spring=1, ?day=15
     const params = new URLSearchParams(window.location.search);
     this.storyFlags.sweetpeaArrived = params.get('sweetpea') === '1';
-    if (params.get('winter') === '1') {
+    if (params.get('spring') === '1') {
+      this.timeSystem.month = 3;
+      this.timeSystem.day = 1;
+      this.chapter2RecipesUnlocked = true;
+    } else if (params.get('winter') === '1') {
       this.timeSystem.month = 2;
       this.timeSystem.day = 1;
+      this.claudVisitingClearing = true;
     } else if (params.has('day')) {
       const parsedDay = Number(params.get('day'));
       if (Number.isFinite(parsedDay) && parsedDay >= 1 && parsedDay <= 15) {
@@ -320,7 +414,9 @@ export class ClearingScene implements Scene {
     }
 
     if (this.timeSystem.isWinter()) {
-      this.showToast('❄ Chapter 2: Winter — Day 1! Snow is falling, and food & supplies are scarce.', 6.0);
+      this.showToast('❄ Chapter 2: Winter — Day 1! Snow is falling, and Claud has come to visit your clearing [E]!', 6.5);
+    } else if (this.timeSystem.getChapter() >= 3) {
+      this.showToast('🌸 Chapter 3: Spring — Day 1! Visit Claud to talk about starting a village!', 6.0);
     } else {
       this.showToast('Welcome to Chapter 1: Fall! Gather Sticks, Leaves & Grass to build a Tent. Press [N] for Notebook or [M] for Map.', 5.5);
     }
@@ -377,11 +473,37 @@ export class ClearingScene implements Scene {
     const newSeason = this.timeSystem.getSeason();
     const day = this.timeSystem.day;
 
+    // On Winter Day 2+, once Claud has already gifted his Chapter 2 tools & recipes, he heads back to his boot
+    if (newSeason === 'Winter' && day > 1 && this.claudVisitingClearing && this.claudChapter2Gifted) {
+      this.claudVisitingClearing = false;
+      this.buildHotspots();
+    }
+
+    // Chapter 3: The day after you talk to Claud in Spring, he delivers a Mailbox & Sweetpea starts visiting weekly
+    if (this.timeSystem.getChapter() >= 3 && this.claudSpringTalked && !this.mailboxPlaced) {
+      this.deliverSpringMailbox();
+      return;
+    }
+
     if (prevSeason !== newSeason) {
       this.applySeasonToWorld();
       if (newSeason === 'Winter') {
+        this.claudVisitingClearing = true;
+        this.coldWarned = false;
+        this.buildHotspots();
         this.app.audio.playCraftSuccess();
-        this.showToast('❄ Chapter 2: Winter — Day 1! Snow has begun to fall, and food & supplies grow scarce.', 6.5);
+        this.showToast(
+          '❄ Chapter 2: Winter — Day 1! Snow is falling, supplies grow scarce, and Claud is visiting your clearing!',
+          6.8
+        );
+      } else if (newSeason === 'Spring') {
+        this.claudVisitingClearing = false;
+        this.buildHotspots();
+        this.app.audio.playCraftSuccess();
+        this.showToast(
+          '🌸 Chapter 3: Spring — Day 1! Snow melts and food returns. Visit Claud to talk about starting a village!',
+          6.5
+        );
       } else {
         this.showToast(`Chapter ${this.timeSystem.getChapter()}: ${newSeason} — Day ${day} begins!`, 5.0);
       }
@@ -395,7 +517,31 @@ export class ClearingScene implements Scene {
     }
   }
 
-  /** Called by later story beats (or ?sweetpea=1) to bring Sweetpea's wagon to her post. */
+  private deliverSpringMailbox(): void {
+    if (this.mailboxPlaced) return;
+    this.mailboxPlaced = true;
+    this.props.push({
+      id: 'clearing_mailbox',
+      kind: 'mailbox',
+      textureKey: 'mailbox',
+      x: POINTS.mailboxSpot.x,
+      y: POINTS.mailboxSpot.y,
+      displayHeight: 112,
+      charges: 1,
+      maxCharges: 1,
+      respawnTimer: 0,
+      label: 'Village Mailbox'
+    });
+    this.arriveSweetpea();
+    this.buildHotspots();
+    this.app.audio.playCraftSuccess();
+    this.showToast(
+      "📬 Claud left you a Mailbox and mailed village advertisements! Sweetpea's Traveling Post is now visiting weekly too!",
+      6.8
+    );
+  }
+
+  /** Called by Chapter 3: Spring (or ?sweetpea=1) to bring Sweetpea's wagon to her post. */
   public arriveSweetpea(): void {
     if (this.storyFlags.sweetpeaArrived) return;
     this.storyFlags.sweetpeaArrived = true;
@@ -458,6 +604,7 @@ export class ClearingScene implements Scene {
   }
 
   private isClaudInside(): boolean {
+    if (this.claudVisitingClearing) return false;
     const ph = this.timeSystem.getPhase();
     return ph === 'Evening' || ph === 'Night';
   }
@@ -470,25 +617,107 @@ export class ClearingScene implements Scene {
   private talkToClaud(): void {
     this.metClaud = true;
     this.app.audio.playSparrowChirp();
+
+    // Chapter 2 Storyline Beat: Claud visits your clearing and gives Flimsy Axe, Flimsy Shovel & Basic House recipes
+    if (this.claudVisitingClearing && !this.claudChapter2Gifted) {
+      this.chapter2RecipesUnlocked = true;
+      this.hud.craftingTab = 2;
+
+      const emptySlots = this.inventory.slots.filter((s) => s === null).length;
+      const needAxe = this.inventory.count('flimsy_axe') === 0 ? 1 : 0;
+      const needShovel = this.inventory.count('flimsy_shovel') === 0 ? 1 : 0;
+      if (emptySlots < needAxe + needShovel) {
+        this.showToast(
+          'Claud: "Winter\'s here! I unlocked my house recipes [Tab] — free up 2 satchel slots and talk to me again for your Flimsy Axe & Shovel!"',
+          6.5
+        );
+        return;
+      }
+
+      if (needAxe) this.inventory.add('flimsy_axe', 1);
+      if (needShovel) this.inventory.add('flimsy_shovel', 1);
+      this.claudChapter2Gifted = true;
+      this.app.audio.playCraftSuccess();
+      this.showToast(
+        'Claud: "Winter\'s here — you need a real house! Take this Flimsy Axe, Flimsy Shovel & Chapter 2 recipes [Tab]. Dig out the giant oak base!"',
+        7.5
+      );
+      return;
+    }
+
+    if (this.claudVisitingClearing && this.claudChapter2Gifted) {
+      this.showToast(CLAUD_CHAPTER2_TIPS[this.claudChapter2TipIndex % CLAUD_CHAPTER2_TIPS.length], 6.0);
+      this.claudChapter2TipIndex++;
+      return;
+    }
+
+    // Chapter 3 Storyline Beat: Visit Claud in Spring to talk about starting a village
+    if (this.timeSystem.getChapter() >= 3 && !this.claudSpringTalked) {
+      this.claudSpringTalked = true;
+      this.app.audio.playCraftSuccess();
+      this.showToast(
+        'Claud: "Starting a village in your clearing? Wonderful! Tomorrow I\'ll bring you a Mailbox and send out advertisements for new neighbors!"',
+        7.0
+      );
+      return;
+    }
+
     this.showToast(CLAUD_LINES[this.claudLineIndex % CLAUD_LINES.length], 5.5);
     this.claudLineIndex++;
+  }
+
+  private isNearCampfire(): boolean {
+    if (this.interior !== 'none' || !this.campfirePos) return false;
+    return Math.hypot(this.player.x - this.campfirePos.x, this.player.y - this.campfirePos.y) <= 220;
+  }
+
+  private interactWithOakTreeBase(): void {
+    if (this.basicHouseBuilt) {
+      this.enterInterior('house');
+      return;
+    }
+    if (!this.treeHollowed) {
+      if (this.inventory.count('flimsy_shovel') > 0) {
+        this.treeHollowed = true;
+        this.spawnLeafDust(POINTS.oakTreeBase.x, POINTS.oakTreeBase.y - 18);
+        this.app.audio.playCraftSuccess();
+        this.showToast(
+          'Hollowed out the giant oak trunk with your Flimsy Shovel! Craft a Flimsy Door (10 Sticks, 5 Grass) & press [E] here to finish your Basic House!',
+          6.0
+        );
+      } else {
+        this.showToast('This sturdy oak trunk could be hollowed into a warm Basic House once Claud gives you a Flimsy Shovel!', 4.8);
+      }
+      return;
+    }
+    if (this.inventory.remove('flimsy_door', 1)) {
+      this.basicHouseBuilt = true;
+      this.spawnLeafDust(POINTS.oakTreeBase.x, POINTS.oakTreeBase.y - 18);
+      this.app.audio.playCraftSuccess();
+      this.showToast('Fitted your Flimsy Door! Your cozy Basic House is complete — press [E] to step inside!', 5.5);
+    } else {
+      this.showToast('The oak base is hollowed out! Open [Tab] → Chapter 2 to craft a Flimsy Door (10 Sticks, 5 Grass).', 5.0);
+    }
   }
 
   private buildHotspots(): void {
     this.hotspots = [
       {
-        id: 'claud', x: POINTS.claud.x, y: POINTS.claud.y, radius: 130, badge: '[E] Talk',
-        prompt: 'Press [E] to chat with Claud',
-        onInteract: () => {
-          if (this.isClaudInside()) return;
-          this.talkToClaud();
-        }
+        id: 'oak_tree_base',
+        x: POINTS.oakTreeBase.x,
+        y: POINTS.oakTreeBase.y,
+        radius: 145,
+        badge: '[E] Oak Base',
+        prompt: 'Press [E] at the giant oak trunk base',
+        onInteract: () => this.interactWithOakTreeBase()
       },
       {
         id: 'boot_door', x: POINTS.bootDoor.x, y: POINTS.bootDoor.y, radius: 105, badge: '[E] Boot Door',
         prompt: "Press [E] at Claud's boot door",
         onInteract: () => {
-          if (this.isClaudInside()) {
+          if (this.claudVisitingClearing) {
+            this.showToast('Claud is over visiting your Home Clearing right now!');
+          } else if (this.isClaudInside()) {
             this.enterInterior('boot');
           } else {
             this.showToast("Claud is outside by his steps right now — he goes inside in the evening & night.");
@@ -505,13 +734,49 @@ export class ClearingScene implements Scene {
       }
     ];
 
+    if (this.claudVisitingClearing) {
+      this.hotspots.push({
+        id: 'claud_clearing',
+        x: POINTS.claudClearingVisit.x,
+        y: POINTS.claudClearingVisit.y,
+        radius: 135,
+        badge: '[E] Talk to Claud',
+        prompt: 'Press [E] to talk to Claud (Chapter 2)',
+        onInteract: () => this.talkToClaud()
+      });
+    } else {
+      this.hotspots.push({
+        id: 'claud', x: POINTS.claud.x, y: POINTS.claud.y, radius: 130, badge: '[E] Talk',
+        prompt: 'Press [E] to chat with Claud',
+        onInteract: () => {
+          if (this.isClaudInside()) return;
+          this.talkToClaud();
+        }
+      });
+    }
+
+    if (this.mailboxPlaced) {
+      this.hotspots.push({
+        id: 'mailbox',
+        x: POINTS.mailboxSpot.x,
+        y: POINTS.mailboxSpot.y,
+        radius: 115,
+        badge: '[E] Check Mail',
+        prompt: 'Press [E] to check your Village Mailbox',
+        onInteract: () => {
+          this.app.audio.playLeafStep();
+          this.showToast('Mail from Claud: "Advertisements are out across Acornacopia! Future neighbors will write here before moving in."', 6.0);
+        }
+      });
+    }
+
     if (this.storyFlags.sweetpeaArrived) {
       this.hotspots.push({
         id: 'sweetpea', x: POINTS.sweetpea.x, y: POINTS.sweetpea.y, radius: 140, badge: '[E] Trade',
         prompt: "Press [E] to browse Sweetpea's Traveling Post",
         onInteract: () => {
           this.app.audio.playCraftSuccess();
-          this.showToast('Sweetpea: "Welcome, welcome! Seeds, lanterns, thimbles of honey… my shelves are still being unpacked — trading opens soon!"', 5.5);
+          this.showToast('Sweetpea: "Welcome, welcome! Seeds, lanterns, thimbles of honey… I visit weekly now that spring is here!"', 5.5);
         }
       });
     } else {
@@ -528,6 +793,15 @@ export class ClearingScene implements Scene {
     let bestD = Infinity;
     for (const h of this.hotspots) {
       if (h.id === 'claud' && this.isClaudInside()) continue;
+      if (
+        h.id === 'oak_tree_base' &&
+        !this.basicHouseBuilt &&
+        !this.treeHollowed &&
+        !this.chapter2RecipesUnlocked &&
+        this.inventory.count('flimsy_shovel') === 0
+      ) {
+        continue;
+      }
       const d = Math.hypot(h.x - this.player.x, h.y - this.player.y);
       if (d < h.radius && d < bestD) {
         best = h;
@@ -725,6 +999,20 @@ export class ClearingScene implements Scene {
     if (this.player.hunger <= 0) {
       this.player.health = Math.max(10, this.player.health - dt * 1.5);
     }
+
+    // Chapter 2: Winter snow cold drain outdoors, relieved by standing near a lit Campfire (or sheltering indoors)
+    if (isWinter) {
+      if (this.isNearCampfire()) {
+        this.player.health = Math.min(this.player.maxHealth, this.player.health + dt * 1.6);
+      } else {
+        this.player.health = Math.max(8, this.player.health - dt * 0.75);
+        if (!this.coldWarned && this.player.health < 78) {
+          this.coldWarned = true;
+          this.showToast('❄ Brrr! The winter snow is chilling your health — warm up by a Campfire or step inside your shelter!', 5.5);
+        }
+      }
+    }
+
     if (this.sparrow.isFlying) {
       this.sparrow.energy = Math.max(0, this.sparrow.energy - dt * 1.4);
       if (this.sparrow.energy <= 0) {
@@ -827,9 +1115,10 @@ export class ClearingScene implements Scene {
       const nextX = this.player.x + dx * baseSpeed * dt;
       const nextY = this.player.y + dy * baseSpeed * dt;
 
-      if (this.interior === 'tent') {
-        const clampedX = Math.max(TENT_BOUNDS.minX, Math.min(TENT_BOUNDS.maxX, nextX));
-        const clampedY = Math.max(TENT_BOUNDS.minY, Math.min(TENT_BOUNDS.maxY, nextY));
+      if (this.interior === 'tent' || this.interior === 'house') {
+        const bounds = this.interior === 'house' ? HOUSE_BOUNDS : TENT_BOUNDS;
+        const clampedX = Math.max(bounds.minX, Math.min(bounds.maxX, nextX));
+        const clampedY = Math.max(bounds.minY, Math.min(bounds.maxY, nextY));
         if (this.isTentWalkable(clampedX, clampedY)) {
           this.player.x = clampedX;
           this.player.y = clampedY;
@@ -876,13 +1165,21 @@ export class ClearingScene implements Scene {
 
   private getTentBlockers(): Blocker[] {
     const blockers: Blocker[] = [];
+    if (this.interior === 'house') {
+      if (this.sleepingBagPlaced) blockers.push(HOUSE_SLEEPING_BAG.blocker);
+      if (this.storageBoxPlaced) blockers.push(HOUSE_STORAGE_BOX.blocker);
+      if (this.bigBoxPlaced) blockers.push(HOUSE_BIG_BOX.blocker);
+      return blockers;
+    }
     if (this.sleepingBagPlaced) blockers.push(TENT_SLEEPING_BAG.blocker);
     if (this.storageBoxPlaced) blockers.push(TENT_STORAGE_BOX.blocker);
+    if (this.bigBoxPlaced) blockers.push(TENT_BIG_BOX.blocker);
     return blockers;
   }
 
   private isTentWalkable(x: number, y: number): boolean {
-    if (x < TENT_BOUNDS.minX || x > TENT_BOUNDS.maxX || y < TENT_BOUNDS.minY || y > TENT_BOUNDS.maxY) {
+    const bounds = this.interior === 'house' ? HOUSE_BOUNDS : TENT_BOUNDS;
+    if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) {
       return false;
     }
     for (const b of this.getTentBlockers()) {
@@ -891,23 +1188,32 @@ export class ClearingScene implements Scene {
     return true;
   }
 
-  /** Moves Acorn to the nearest clear floor tile if a newly placed tent item overlaps Acorn's feet. */
+  /** Moves Acorn to the nearest clear floor tile if a newly placed interior item overlaps Acorn's feet. */
   private nudgeOutOfTentBlockers(): void {
     if (this.isTentWalkable(this.player.x, this.player.y)) return;
 
+    const isHouse = this.interior === 'house';
+    const bounds = isHouse ? HOUSE_BOUNDS : TENT_BOUNDS;
+    const bagB = isHouse ? HOUSE_SLEEPING_BAG.blocker : TENT_SLEEPING_BAG.blocker;
+    const boxB = isHouse ? HOUSE_STORAGE_BOX.blocker : TENT_STORAGE_BOX.blocker;
+    const bigB = isHouse ? HOUSE_BIG_BOX.blocker : TENT_BIG_BOX.blocker;
+    const fallback = isHouse ? { x: 660, y: 530 } : { x: 640, y: 465 };
+
     const candidates: { x: number; y: number }[] = [
-      { x: this.player.x, y: TENT_SLEEPING_BAG.blocker.y + TENT_SLEEPING_BAG.blocker.h + 4 },
-      { x: this.player.x, y: TENT_STORAGE_BOX.blocker.y + TENT_STORAGE_BOX.blocker.h + 4 },
-      { x: TENT_SLEEPING_BAG.blocker.x + TENT_SLEEPING_BAG.blocker.w + 4, y: this.player.y },
-      { x: TENT_STORAGE_BOX.blocker.x - 4, y: this.player.y },
-      { x: 640, y: 455 }
+      { x: this.player.x, y: bagB.y + bagB.h + 4 },
+      { x: this.player.x, y: boxB.y + boxB.h + 4 },
+      { x: this.player.x, y: bigB.y + bigB.h + 4 },
+      { x: bagB.x + bagB.w + 4, y: this.player.y },
+      { x: boxB.x - 4, y: this.player.y },
+      { x: bigB.x - 4, y: this.player.y },
+      fallback
     ];
 
-    let best: { x: number; y: number } = { x: 640, y: 455 };
+    let best = fallback;
     let bestDist = Infinity;
     for (const c of candidates) {
-      const cx = Math.max(TENT_BOUNDS.minX, Math.min(TENT_BOUNDS.maxX, c.x));
-      const cy = Math.max(TENT_BOUNDS.minY, Math.min(TENT_BOUNDS.maxY, c.y));
+      const cx = Math.max(bounds.minX, Math.min(bounds.maxX, c.x));
+      const cy = Math.max(bounds.minY, Math.min(bounds.maxY, c.y));
       if (!this.isTentWalkable(cx, cy)) continue;
       const d = Math.hypot(cx - this.player.x, cy - this.player.y);
       if (d < bestDist) {
@@ -1044,7 +1350,7 @@ export class ClearingScene implements Scene {
   }
 
   private handleInteract(): void {
-    if (this.interior === 'tent') {
+    if (this.interior === 'tent' || this.interior === 'house') {
       this.handleTentInteriorInteract();
       return;
     }
@@ -1058,18 +1364,30 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    // 1. If holding Leaf-and-Stick Tent kit in active hotbar slot, place it!
+    // 1. If holding Leaf-and-Stick Tent kit or Campfire in active hotbar slot, place it!
     const activeSlot = this.inventory.getActiveSlot();
-    if (activeSlot && activeSlot.id === 'tent_kit') {
-      this.tryPlaceItem('tent_kit');
+    if (activeSlot && (activeSlot.id === 'tent_kit' || activeSlot.id === 'campfire')) {
+      this.tryPlaceItem(activeSlot.id);
       return;
     }
 
-    // 2. Check nearest interactable tent or forageable prop
+    // Priority check: Claud visiting the clearing (Chapter 2) or oak tree base (Basic House)
+    const spot = this.findNearestHotspot();
+    if (spot && (spot.id === 'claud_clearing' || spot.id === 'oak_tree_base' || spot.id === 'mailbox')) {
+      spot.onInteract();
+      return;
+    }
+
+    // 2. Check nearest interactable tent, campfire, or forageable prop
     const nearest = this.findNearestInteractable();
     if (nearest) {
       if (nearest.kind === 'tent') {
         this.enterInterior('tent');
+        return;
+      }
+
+      if (nearest.kind === 'campfire') {
+        this.interactWithCampfire();
         return;
       }
 
@@ -1079,11 +1397,20 @@ export class ClearingScene implements Scene {
           this.app.audio.playGather();
           this.spawnLeafDust(nearest.x, nearest.y);
           const def = ITEMS[nearest.itemType];
+
+          // Flimsy Axe bonus: +1 extra stick whenever gathering Dry Oak Sticks!
+          let axeBonus = false;
+          if (nearest.itemType === 'stick' && this.inventory.count('flimsy_axe') > 0) {
+            axeBonus = this.inventory.add('stick', 1);
+          }
+
           const leaves = this.inventory.count('leaf');
           const sticks = this.inventory.count('stick');
           const grass = this.inventory.count('grass');
           if (!this.tentBuilt && sticks >= 5 && leaves >= 8 && grass >= 2) {
             this.showToast(`Gathered ${def.name}! You have 5 Sticks, 8 Leaves & 2 Grass — open [Tab] to craft your Tent!`);
+          } else if (axeBonus) {
+            this.showToast(`Gathered +2 ${def.name} (Flimsy Axe bonus!)`);
           } else {
             this.showToast(`Gathered +1 ${def.name}`);
           }
@@ -1094,19 +1421,47 @@ export class ClearingScene implements Scene {
       }
     }
 
-    // 3. Talk / inspect nearby points of interest
-    const spot = this.findNearestHotspot();
+    // 3. Talk / inspect other nearby points of interest
     if (spot) {
       spot.onInteract();
       return;
     }
 
-    if (activeSlot && (activeSlot.id === 'storage_box' || activeSlot.id === 'sleeping_bag')) {
+    if (
+      activeSlot &&
+      (activeSlot.id === 'storage_box' ||
+        activeSlot.id === 'sleeping_bag' ||
+        activeSlot.id === 'big_box' ||
+        activeSlot.id === 'flimsy_door' ||
+        activeSlot.id === 'flimsy_shovel')
+    ) {
       this.tryPlaceItem(activeSlot.id);
     }
   }
 
+  private interactWithCampfire(): void {
+    const grillRecipe = PHASE2_RECIPES.find((r) => r.id === 'grilled_mushroom');
+    if (grillRecipe && this.crafting.canCraft(grillRecipe)) {
+      if (!this.crafting.hasSpaceForCraft(grillRecipe)) {
+        this.showToast('Your 10-slot satchel is full! Free a slot before grilling a mushroom.', 4.0);
+        return;
+      }
+      if (this.crafting.craft(grillRecipe)) {
+        this.app.audio.playCraftSuccess();
+        this.showToast('Grilled a hearty Mushroom over the Campfire! Press [R] to eat (+45 Hunger, +22 Health).', 4.5);
+      }
+      return;
+    }
+    this.showToast('Cozy Campfire keeps you warm in Winter! Bring 1 Stick + 1 Mushroom to grill a Mushroom here.', 4.5);
+  }
+
   private handleTentInteriorInteract(): void {
+    const isHouse = this.interior === 'house';
+    const bagPos = isHouse ? HOUSE_SLEEPING_BAG : TENT_SLEEPING_BAG;
+    const boxPos = isHouse ? HOUSE_STORAGE_BOX : TENT_STORAGE_BOX;
+    const bigPos = isHouse ? HOUSE_BIG_BOX : TENT_BIG_BOX;
+    const exitPos = isHouse ? { x: 755, y: 595, r: 78 } : { x: 640, y: 540, r: 70 };
+
     const activeSlot = this.inventory.getActiveSlot();
     if (activeSlot && activeSlot.id === 'sleeping_bag' && !this.sleepingBagPlaced) {
       this.tryPlaceItem('sleeping_bag');
@@ -1116,26 +1471,40 @@ export class ClearingScene implements Scene {
       this.tryPlaceItem('storage_box');
       return;
     }
+    if (activeSlot && activeSlot.id === 'big_box' && !this.bigBoxPlaced) {
+      this.tryPlaceItem('big_box');
+      return;
+    }
 
-    // Near exit flap at bottom center (640, 540)
-    if (Math.hypot(this.player.x - 640, this.player.y - 540) < 70) {
+    // Near exit doorway / flap
+    if (Math.hypot(this.player.x - exitPos.x, this.player.y - exitPos.y) < exitPos.r) {
       this.exitInterior();
       return;
     }
 
     // Near placed Sleeping Bag
-    if (this.sleepingBagPlaced && Math.hypot(this.player.x - TENT_SLEEPING_BAG.x, this.player.y - TENT_SLEEPING_BAG.y) < 115) {
+    if (this.sleepingBagPlaced && Math.hypot(this.player.x - bagPos.x, this.player.y - bagPos.y) < 115) {
       this.sleepInBag();
       return;
     }
 
-    // Near placed Storage Box
-    if (this.storageBoxPlaced && Math.hypot(this.player.x - TENT_STORAGE_BOX.x, this.player.y - TENT_STORAGE_BOX.y) < 115) {
+    // Near placed 5-slot Storage Box
+    if (this.storageBoxPlaced && Math.hypot(this.player.x - boxPos.x, this.player.y - boxPos.y) < 115) {
       this.hud.activeStorage = this.storageInventory;
       return;
     }
 
-    // Place unplaced tent items even when they are in satchel slots 6–10 (off the 5-slot hotbar)
+    // Near placed 10-slot Big Box
+    if (this.bigBoxPlaced && Math.hypot(this.player.x - bigPos.x, this.player.y - bigPos.y) < 120) {
+      this.hud.activeStorage = this.bigStorageInventory;
+      return;
+    }
+
+    // Place unplaced interior items even when they are in satchel slots 6–10 (off the 5-slot hotbar)
+    if (!this.bigBoxPlaced && this.inventory.count('big_box') > 0) {
+      this.tryPlaceItem('big_box');
+      return;
+    }
     if (!this.storageBoxPlaced && this.inventory.count('storage_box') > 0) {
       this.tryPlaceItem('storage_box');
       return;
@@ -1145,7 +1514,7 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    if (activeSlot && (activeSlot.id === 'sleeping_bag' || activeSlot.id === 'storage_box')) {
+    if (activeSlot && (activeSlot.id === 'sleeping_bag' || activeSlot.id === 'storage_box' || activeSlot.id === 'big_box')) {
       this.tryPlaceItem(activeSlot.id);
       return;
     }
@@ -1177,22 +1546,29 @@ export class ClearingScene implements Scene {
     this.handleDayAdvance(prevSeason, true);
   }
 
-  private enterInterior(which: 'tent' | 'boot'): void {
+  private enterInterior(which: 'tent' | 'boot' | 'house'): void {
     this.savedOutdoorPos = { x: this.player.x, y: this.player.y };
     this.interior = which;
     if (which === 'boot') {
       this.visitedBoot = true;
       this.metClaud = true;
     }
-    this.player.x = 640;
-    this.player.y = which === 'tent' ? 455 : 485;
+    if (which === 'house') {
+      this.player.x = 660;
+      this.player.y = 530;
+    } else {
+      this.player.x = 640;
+      this.player.y = which === 'tent' ? 455 : 485;
+    }
     this.player.facingLeft = false;
     this.app.audio.playLeafStep();
     this.showToast(
-      which === 'tent'
-        ? 'Stepped inside your Leaf-and-Stick Tent. Place a Sleeping Bag or Storage Box here!'
-        : "Stepped inside Claud's cosy Rubber Boot! Warm embers glow in the thimble stove.",
-      4.0
+      which === 'house'
+        ? 'Stepped inside your warm Oak Basic House! Safe and insulated from the winter snow.'
+        : which === 'tent'
+          ? 'Stepped inside your Leaf-and-Stick Tent. Place a Sleeping Bag, Storage Box, or Big Box here!'
+          : "Stepped inside Claud's cosy Rubber Boot! Warm embers glow in the thimble stove.",
+      4.2
     );
   }
 
@@ -1205,10 +1581,15 @@ export class ClearingScene implements Scene {
   }
 
   private eatFood(preferred?: ItemId): void {
-    const order: ItemId[] = preferred ? [preferred] : ['berry', 'mushroom', 'pine_needle'];
+    const order: ItemId[] = preferred ? [preferred] : ['grilled_mushroom', 'berry', 'mushroom', 'pine_needle'];
     for (const id of order) {
       if (this.inventory.remove(id, 1)) {
-        if (id === 'berry') {
+        if (id === 'grilled_mushroom') {
+          this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 45);
+          this.player.health = Math.min(this.player.maxHealth, this.player.health + 22);
+          this.app.audio.playCraftSuccess();
+          this.showToast('Ate hot Grilled Mushroom (+45 Hunger, +22 Health)');
+        } else if (id === 'berry') {
           this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 28);
           this.player.health = Math.min(this.player.maxHealth, this.player.health + 10);
           this.app.audio.playGather();
@@ -1241,37 +1622,53 @@ export class ClearingScene implements Scene {
   }
 
   private craftRecipe(recipe: CraftingRecipe): void {
+    if (recipe.requiresCampfire && !this.isNearCampfire()) {
+      this.showToast('Stand next to your lit Campfire to grill a Mushroom!', 4.0);
+      return;
+    }
+
     if (!this.crafting.canCraft(recipe)) {
       this.showToast(`Missing materials for ${recipe.name}!`);
       return;
     }
 
     if (!this.crafting.hasSpaceForCraft(recipe)) {
-      // If crafting a Storage Box or Sleeping Bag inside the tent with a full 10-slot bag,
-      // place it straight into the tent so the player is never soft-locked out of storage.
-      if (this.interior === 'tent' && recipe.outputId === 'storage_box' && !this.storageBoxPlaced) {
+      const inShelter = this.interior === 'tent' || this.interior === 'house';
+      // If crafting a Storage Box, Big Box, or Sleeping Bag inside a shelter with a full 10-slot bag,
+      // place it straight into the shelter so the player is never soft-locked out of storage.
+      if (inShelter && recipe.outputId === 'storage_box' && !this.storageBoxPlaced) {
         if (this.crafting.consumeIngredients(recipe)) {
           this.storageBoxPlaced = true;
           this.nudgeOutOfTentBlockers();
           this.hud.bagOpen = false;
           this.app.audio.playCraftSuccess();
-          this.showToast('Crafted & placed your 5-slot Storage Box inside the tent! Press [E] near it to store items.', 5.0);
+          this.showToast('Crafted & placed your 5-slot Storage Box inside! Press [E] near it to store items.', 5.0);
         }
         return;
       }
-      if (this.interior === 'tent' && recipe.outputId === 'sleeping_bag' && !this.sleepingBagPlaced) {
+      if (inShelter && recipe.outputId === 'big_box' && !this.bigBoxPlaced) {
+        if (this.crafting.consumeIngredients(recipe)) {
+          this.bigBoxPlaced = true;
+          this.nudgeOutOfTentBlockers();
+          this.hud.bagOpen = false;
+          this.app.audio.playCraftSuccess();
+          this.showToast('Crafted & placed your 10-slot Big Box inside! Press [E] near it to store items.', 5.0);
+        }
+        return;
+      }
+      if (inShelter && recipe.outputId === 'sleeping_bag' && !this.sleepingBagPlaced) {
         if (this.crafting.consumeIngredients(recipe)) {
           this.sleepingBagPlaced = true;
           this.nudgeOutOfTentBlockers();
           this.hud.bagOpen = false;
           this.app.audio.playCraftSuccess();
-          this.showToast('Crafted & unrolled your Sleeping Bag inside the tent! Press [E] near it to sleep.', 5.0);
+          this.showToast('Crafted & unrolled your Sleeping Bag inside! Press [E] near it to sleep.', 5.0);
         }
         return;
       }
 
-      const hint = recipe.outputId === 'storage_box' || recipe.outputId === 'sleeping_bag'
-        ? 'Your 10-slot satchel is full! Step inside your Tent to craft & place it, or free a slot first.'
+      const hint = recipe.outputId === 'storage_box' || recipe.outputId === 'big_box' || recipe.outputId === 'sleeping_bag'
+        ? 'Your 10-slot satchel is full! Step inside your Tent or House to craft & place it, or free a slot first.'
         : 'Your 10-slot satchel is full! Eat food or store items in your Storage Box to free a slot.';
       this.showToast(hint, 4.5);
       return;
@@ -1282,12 +1679,19 @@ export class ClearingScene implements Scene {
       if (recipe.outputId === 'tent_kit') {
         this.hud.bagOpen = false;
         this.showToast('Crafted Leaf-and-Stick Tent! Stand in the clearing & press [E] to pitch it.', 4.5);
-      } else if (recipe.outputId === 'sleeping_bag' || recipe.outputId === 'storage_box') {
+      } else if (recipe.outputId === 'campfire') {
         this.hud.bagOpen = false;
+        this.showToast('Crafted Campfire! Stand outdoors in your clearing & press [E] to light it.', 4.5);
+      } else if (recipe.outputId === 'flimsy_door') {
+        this.hud.bagOpen = false;
+        this.showToast('Crafted Flimsy Door! Walk to the hollowed giant oak base & press [E] to finish your Basic House!', 5.0);
+      } else if (recipe.outputId === 'sleeping_bag' || recipe.outputId === 'storage_box' || recipe.outputId === 'big_box') {
+        this.hud.bagOpen = false;
+        const inShelter = this.interior === 'tent' || this.interior === 'house';
         this.showToast(
-          this.interior === 'tent'
-            ? `Crafted ${recipe.name}! Press [E] to place it inside your tent.`
-            : `Crafted ${recipe.name}! Enter your Tent [E] and press [E] to place it inside.`,
+          inShelter
+            ? `Crafted ${recipe.name}! Press [E] to place it inside.`
+            : `Crafted ${recipe.name}! Enter your Tent or Basic House [E] and press [E] to place it inside.`,
           4.5
         );
       } else {
@@ -1296,7 +1700,60 @@ export class ClearingScene implements Scene {
     }
   }
 
-  private tryPlaceItem(id: 'tent_kit' | 'storage_box' | 'sleeping_bag'): void {
+  private tryPlaceItem(id: PlaceableItemId): void {
+    if (id === 'flimsy_shovel' || id === 'flimsy_door') {
+      if (this.interior !== 'none') {
+        this.showToast('Step outside to the base of the giant oak tree in your clearing!');
+        return;
+      }
+      if (Math.hypot(this.player.x - POINTS.oakTreeBase.x, this.player.y - POINTS.oakTreeBase.y) <= 170) {
+        this.interactWithOakTreeBase();
+      } else {
+        this.showToast(
+          id === 'flimsy_shovel'
+            ? 'Walk up to the base of the giant oak trunk in your clearing and press [E] to dig!'
+            : 'Walk up to the hollowed giant oak trunk base in your clearing and press [E] to fit your Flimsy Door!',
+          4.8
+        );
+      }
+      return;
+    }
+
+    if (id === 'campfire') {
+      if (this.interior !== 'none') {
+        this.showToast('Step outside into the clearing to light your Campfire!');
+        return;
+      }
+      if (this.campfirePos) {
+        this.showToast('Your Campfire is already burning warmly in the clearing!');
+        return;
+      }
+      if (!this.inventory.remove('campfire', 1)) return;
+      let fireX = this.player.x + (this.player.facingLeft ? -85 : 85);
+      let fireY = this.player.y + 8;
+      if (!isWalkable(fireX, fireY, false)) {
+        fireX = this.player.x;
+        fireY = this.player.y + 8;
+      }
+      this.props.push({
+        id: 'clearing_campfire',
+        kind: 'campfire',
+        textureKey: 'campfire',
+        x: fireX,
+        y: fireY,
+        displayHeight: 96,
+        charges: 1,
+        maxCharges: 1,
+        respawnTimer: 0,
+        label: 'Campfire'
+      });
+      this.campfirePos = { x: fireX, y: fireY };
+      this.spawnLeafDust(fireX, fireY);
+      this.app.audio.playCraftSuccess();
+      this.showToast('Lit your Campfire! Stay nearby to keep warm in winter & press [E] to grill mushrooms.', 5.5);
+      return;
+    }
+
     if (id === 'tent_kit') {
       if (this.interior !== 'none') {
         this.showToast('Step outside into the clearing to pitch your Tent!');
@@ -1332,14 +1789,14 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    if (this.interior !== 'tent') {
-      this.showToast('Enter your Leaf-and-Stick Tent first to place this inside!');
+    if (this.interior !== 'tent' && this.interior !== 'house') {
+      this.showToast('Enter your Tent or Basic House first to place this inside!');
       return;
     }
 
     if (id === 'sleeping_bag') {
       if (this.sleepingBagPlaced) {
-        this.showToast('Your Sleeping Bag is already laid out inside the tent!');
+        this.showToast('Your Sleeping Bag is already laid out inside your shelter!');
         return;
       }
       if (!this.inventory.remove('sleeping_bag', 1)) return;
@@ -1349,7 +1806,7 @@ export class ClearingScene implements Scene {
       this.showToast('Unrolled your Sleeping Bag! Press [E] near it anytime to sleep until morning.', 4.5);
     } else if (id === 'storage_box') {
       if (this.storageBoxPlaced) {
-        this.showToast('Your Storage Box is already inside the tent!');
+        this.showToast('Your Storage Box is already placed inside your shelter!');
         return;
       }
       if (!this.inventory.remove('storage_box', 1)) return;
@@ -1357,16 +1814,26 @@ export class ClearingScene implements Scene {
       this.nudgeOutOfTentBlockers();
       this.app.audio.playCraftSuccess();
       this.showToast('Placed your 5-slot Storage Box! Press [E] near it to store items.', 4.5);
+    } else if (id === 'big_box') {
+      if (this.bigBoxPlaced) {
+        this.showToast('Your 10-slot Big Box is already placed inside your shelter!');
+        return;
+      }
+      if (!this.inventory.remove('big_box', 1)) return;
+      this.bigBoxPlaced = true;
+      this.nudgeOutOfTentBlockers();
+      this.app.audio.playCraftSuccess();
+      this.showToast('Placed your 10-slot Big Box! Press [E] near it to store items.', 4.5);
     }
   }
 
   private findNearestInteractable(): WorldProp | null {
     let best: WorldProp | null = null;
-    let bestDist = 98;
+    let bestDist = 104;
     const isWinter = this.timeSystem.isWinter();
 
     for (const p of this.props) {
-      if (p.kind !== 'forage' && p.kind !== 'tent') continue;
+      if (p.kind !== 'forage' && p.kind !== 'tent' && p.kind !== 'campfire') continue;
       if (p.kind === 'forage' && (p.charges <= 0 || (isWinter && p.winterDormant))) continue;
       const d = Math.hypot(p.x - this.player.x, p.y - this.player.y);
       if (d < bestDist) {
@@ -1378,16 +1845,26 @@ export class ClearingScene implements Scene {
   }
 
   private computeContextPrompt(): string {
-    if (this.interior === 'tent') {
+    if (this.interior === 'tent' || this.interior === 'house') {
+      const isHouse = this.interior === 'house';
+      const label = isHouse ? 'Basic Oak House' : 'Leaf-and-Stick Tent';
+      const bagPos = isHouse ? HOUSE_SLEEPING_BAG : TENT_SLEEPING_BAG;
+      const boxPos = isHouse ? HOUSE_STORAGE_BOX : TENT_STORAGE_BOX;
+      const bigPos = isHouse ? HOUSE_BIG_BOX : TENT_BIG_BOX;
+      const exitPos = isHouse ? { x: 755, y: 595, r: 78 } : { x: 640, y: 540, r: 70 };
+
       const activeSlot = this.inventory.getActiveSlot();
-      if (activeSlot && activeSlot.id === 'sleeping_bag' && !this.sleepingBagPlaced) return 'Press [E] to unroll Sleeping Bag inside your tent';
-      if (activeSlot && activeSlot.id === 'storage_box' && !this.storageBoxPlaced) return 'Press [E] to place Storage Box inside your tent';
-      if (Math.hypot(this.player.x - 640, this.player.y - 540) < 70) return 'Press [E] or [Esc] to step outside';
-      if (this.sleepingBagPlaced && Math.hypot(this.player.x - TENT_SLEEPING_BAG.x, this.player.y - TENT_SLEEPING_BAG.y) < 115) return 'Press [E] to sleep in your Sleeping Bag until morning';
-      if (this.storageBoxPlaced && Math.hypot(this.player.x - TENT_STORAGE_BOX.x, this.player.y - TENT_STORAGE_BOX.y) < 115) return 'Press [E] to open Storage Box (5 slots)';
-      if (!this.storageBoxPlaced && this.inventory.count('storage_box') > 0) return 'Press [E] to place Storage Box inside your tent';
-      if (!this.sleepingBagPlaced && this.inventory.count('sleeping_bag') > 0) return 'Press [E] to unroll Sleeping Bag inside your tent';
-      return 'Inside Leaf-and-Stick Tent  •  Walk to the flap [E] to exit';
+      if (activeSlot && activeSlot.id === 'sleeping_bag' && !this.sleepingBagPlaced) return `Press [E] to unroll Sleeping Bag inside your ${label}`;
+      if (activeSlot && activeSlot.id === 'storage_box' && !this.storageBoxPlaced) return `Press [E] to place Storage Box inside your ${label}`;
+      if (activeSlot && activeSlot.id === 'big_box' && !this.bigBoxPlaced) return `Press [E] to place Big Box (10 slots) inside your ${label}`;
+      if (Math.hypot(this.player.x - exitPos.x, this.player.y - exitPos.y) < exitPos.r) return 'Press [E] or [Esc] to step outside';
+      if (this.sleepingBagPlaced && Math.hypot(this.player.x - bagPos.x, this.player.y - bagPos.y) < 115) return 'Press [E] to sleep in your Sleeping Bag until morning';
+      if (this.storageBoxPlaced && Math.hypot(this.player.x - boxPos.x, this.player.y - boxPos.y) < 115) return 'Press [E] to open Storage Box (5 slots)';
+      if (this.bigBoxPlaced && Math.hypot(this.player.x - bigPos.x, this.player.y - bigPos.y) < 120) return 'Press [E] to open Big Box (10 slots)';
+      if (!this.bigBoxPlaced && this.inventory.count('big_box') > 0) return `Press [E] to place Big Box (10 slots) inside your ${label}`;
+      if (!this.storageBoxPlaced && this.inventory.count('storage_box') > 0) return `Press [E] to place Storage Box inside your ${label}`;
+      if (!this.sleepingBagPlaced && this.inventory.count('sleeping_bag') > 0) return `Press [E] to unroll Sleeping Bag inside your ${label}`;
+      return `Inside ${label}  •  Walk to the doorway [E] to exit`;
     }
     if (this.interior === 'boot') {
       if (Math.hypot(this.player.x - 640, this.player.y - 595) < 75) return 'Press [E] or [Esc] to step outside';
@@ -1403,11 +1880,38 @@ export class ClearingScene implements Scene {
     if (activeSlot && activeSlot.id === 'tent_kit') {
       return 'Press [E] to pitch your Leaf-and-Stick Tent here!';
     }
+    if (activeSlot && activeSlot.id === 'campfire' && !this.campfirePos) {
+      return 'Press [E] to light your Campfire here!';
+    }
+
+    const spot = this.findNearestHotspot();
+    if (spot && spot.id === 'claud_clearing') {
+      return this.claudChapter2Gifted
+        ? 'Press [E] to ask Claud for winter building tips'
+        : 'Press [E] to talk to Claud (Chapter 2: Winter)';
+    }
+    if (spot && spot.id === 'oak_tree_base') {
+      if (this.basicHouseBuilt) return 'Press [E] to enter your Basic Oak House';
+      if (this.treeHollowed) {
+        return this.inventory.count('flimsy_door') > 0
+          ? 'Press [E] to fit your Flimsy Door & complete your Basic House!'
+          : 'Oak base hollowed! Craft a Flimsy Door (10 Sticks, 5 Grass) [Tab]';
+      }
+      return this.inventory.count('flimsy_shovel') > 0
+        ? 'Press [E] to hollow out the giant oak base with your Flimsy Shovel!'
+        : spot.prompt;
+    }
 
     const near = this.findNearestInteractable();
     if (near) {
       if (near.kind === 'tent') {
         return 'Press [E] to enter your Leaf-and-Stick Tent';
+      }
+      if (near.kind === 'campfire') {
+        const canGrill = this.inventory.count('stick') >= 1 && this.inventory.count('mushroom') >= 1;
+        return canGrill
+          ? 'Press [E] to grill a Mushroom over the Campfire (1 Stick + 1 Mushroom)'
+          : 'Warm Campfire  •  Bring 1 Stick + 1 Mushroom [E] to grill';
       }
       return `Press [E] to gather ${near.label}`;
     }
@@ -1421,7 +1925,6 @@ export class ClearingScene implements Scene {
       return 'Mounted on Maple Leaf  •  Press [Space] to Take Off  •  [C] Dismount';
     }
 
-    const spot = this.findNearestHotspot();
     if (spot) {
       if (spot.id === 'boot_door' && this.isClaudInside()) {
         return "Press [E] to enter Claud's Rubber Boot";
@@ -1478,13 +1981,45 @@ export class ClearingScene implements Scene {
       // 4. Native 2.5D Y-Depth Sorted Drawables
       const drawList: { ySort: number; draw: () => void }[] = [];
 
+      // Hollowed oak tree doorway / fitted Flimsy Door on the giant oak trunk in the Home Clearing
+      if (this.treeHollowed || this.basicHouseBuilt) {
+        drawList.push({
+          ySort: POINTS.oakTreeBase.y - 18,
+          draw: () => this.renderOakTreeDoorway(ctx)
+        });
+      }
+
+      // Claud visiting the Home Clearing during Chapter 2: Winter
+      if (this.claudVisitingClearing) {
+        const claudTex = this.app.getTexture('npc_claud');
+        if (claudTex) {
+          drawList.push({
+            ySort: POINTS.claudClearingVisit.y,
+            draw: () => {
+              const dh = 124;
+              const dw = (claudTex.width / claudTex.height) * dh;
+              ctx.fillStyle = 'rgba(28, 17, 8, 0.32)';
+              ctx.beginPath();
+              ctx.ellipse(POINTS.claudClearingVisit.x, POINTS.claudClearingVisit.y + 2, 32, 11, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.drawImage(claudTex, POINTS.claudClearingVisit.x - dw / 2, POINTS.claudClearingVisit.y - dh + 8, dw, dh);
+            }
+          });
+        }
+      }
+
       for (const prop of this.props) {
         if (prop.kind === 'forage' && (prop.charges <= 0 || (isWinter && prop.winterDormant))) continue;
-        if (prop.id === 'npc_claud' && this.isClaudInside()) continue;
+        if (prop.id === 'npc_claud' && (this.isClaudInside() || this.claudVisitingClearing)) continue;
         if (Math.abs(prop.x - this.camX) > halfW + 260 || prop.y < this.camY - halfH - 60 || prop.y - prop.displayHeight > this.camY + halfH + 60) continue;
         drawList.push({
           ySort: prop.y,
-          draw: () => this.renderProp(ctx, prop)
+          draw: () => {
+            if (prop.kind === 'campfire') {
+              this.renderCampfireGlow(ctx, prop.x, prop.y - 26);
+            }
+            this.renderProp(ctx, prop);
+          }
         });
       }
 
@@ -1511,15 +2046,24 @@ export class ClearingScene implements Scene {
       }
 
       // 5. Highlight indicator ring on nearest interactable prop / point of interest
+      const spot = this.findNearestHotspot();
       const near = this.findNearestInteractable();
-      if (near && !this.sparrow.isFlying) {
-        this.renderInteractBadge(ctx, near.x, near.y - near.displayHeight - 10, `[E] ${near.kind === 'tent' ? 'Enter Tent' : 'Gather'}`);
-      } else if (!this.sparrow.isFlying) {
-        const spot = this.findNearestHotspot();
-        if (spot) {
-          const label = spot.id === 'boot_door' && this.isClaudInside() ? '[E] Enter Boot' : spot.badge;
-          this.renderInteractBadge(ctx, spot.x, spot.y - 130, label);
+      if (!this.sparrow.isFlying && spot && (spot.id === 'claud_clearing' || spot.id === 'oak_tree_base' || spot.id === 'mailbox')) {
+        let label = spot.badge;
+        if (spot.id === 'oak_tree_base') {
+          label = this.basicHouseBuilt
+            ? '[E] Enter House'
+            : this.treeHollowed
+              ? this.inventory.count('flimsy_door') > 0 ? '[E] Fit Door' : 'Needs Flimsy Door'
+              : '[E] Dig Oak Base';
         }
+        this.renderInteractBadge(ctx, spot.x, spot.y - 135, label);
+      } else if (near && !this.sparrow.isFlying) {
+        const nearLabel = near.kind === 'tent' ? '[E] Enter Tent' : near.kind === 'campfire' ? '[E] Campfire' : '[E] Gather';
+        this.renderInteractBadge(ctx, near.x, near.y - near.displayHeight - 10, nearLabel);
+      } else if (!this.sparrow.isFlying && spot) {
+        const label = spot.id === 'boot_door' && this.isClaudInside() ? '[E] Enter Boot' : spot.badge;
+        this.renderInteractBadge(ctx, spot.x, spot.y - 130, label);
       }
 
       // 6. Drifting golden oak leaves (Fall) or falling snowflakes (Winter)
@@ -1533,6 +2077,10 @@ export class ClearingScene implements Scene {
       // Morning-night ambient lighting & warm lantern glow at night
       this.renderDayNightOverlay(ctx, w, h);
     }
+
+    const nearFire = this.isNearCampfire();
+    const isCold = this.timeSystem.isWinter() && this.interior === 'none' && !nearFire;
+    const isWarm = nearFire || this.interior === 'house' || this.interior === 'boot';
 
     // 8. Dual Storybook Parchment HUD & Bag/Crafting/Storage Interface
     this.hud.render(ctx, {
@@ -1557,6 +2105,16 @@ export class ClearingScene implements Scene {
       phase: this.timeSystem.getPhase(),
       isNight: this.timeSystem.isNight(),
       interior: this.interior,
+      chapter2RecipesUnlocked: this.chapter2RecipesUnlocked,
+      nearCampfire: nearFire,
+      isCold,
+      isWarm,
+      claudVisitingClearing: this.claudVisitingClearing,
+      claudChapter2Gifted: this.claudChapter2Gifted,
+      treeHollowed: this.treeHollowed,
+      basicHouseBuilt: this.basicHouseBuilt,
+      campfireBuilt: !!this.campfirePos,
+      mailboxPlaced: this.mailboxPlaced,
       contextPrompt: this.computeContextPrompt(),
       toastMessage: this.toastMessage
     });
@@ -1585,6 +2143,65 @@ export class ClearingScene implements Scene {
         time: this.sceneTime
       }
     });
+  }
+
+  private renderOakTreeDoorway(ctx: CanvasRenderingContext2D): void {
+    const x = POINTS.oakTreeBase.x + 42;
+    const y = POINTS.oakTreeBase.y - 10;
+
+    if (this.basicHouseBuilt) {
+      const doorTex = this.app.getTexture('flimsy_door');
+      if (doorTex) {
+        const dh = 148;
+        const dw = (doorTex.width / doorTex.height) * dh;
+        ctx.save();
+        ctx.drawImage(doorTex, x - dw / 2, y - dh + 18, dw, dh);
+        ctx.restore();
+        return;
+      }
+    }
+
+    // Hollowed-out dark oak archway before Flimsy Door is fitted
+    ctx.save();
+    ctx.fillStyle = '#1b1109';
+    ctx.strokeStyle = '#3b2412';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x - 42, y + 10);
+    ctx.lineTo(x - 42, y - 55);
+    ctx.quadraticCurveTo(x - 42, y - 108, x, y - 108);
+    ctx.quadraticCurveTo(x + 42, y - 108, x + 42, y - 55);
+    ctx.lineTo(x + 42, y + 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner bark rim highlight
+    ctx.strokeStyle = '#8b5c2c';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 46, y + 10);
+    ctx.lineTo(x - 46, y - 56);
+    ctx.quadraticCurveTo(x - 46, y - 113, x, y - 113);
+    ctx.quadraticCurveTo(x + 46, y - 113, x + 46, y - 56);
+    ctx.lineTo(x + 46, y + 10);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private renderCampfireGlow(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    const flicker = 0.92 + Math.sin(this.sceneTime * 10) * 0.08;
+    const r = 165 * flicker;
+    ctx.save();
+    const grad = ctx.createRadialGradient(x, y, 12, x, y, r);
+    grad.addColorStop(0, 'rgba(255, 196, 92, 0.34)');
+    grad.addColorStop(0.55, 'rgba(245, 132, 42, 0.14)');
+    grad.addColorStop(1, 'rgba(245, 132, 42, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   private renderWinterGroundSnow(
@@ -1649,6 +2266,16 @@ export class ClearingScene implements Scene {
         halo.addColorStop(1, 'rgba(255, 210, 120, 0)');
         ctx.fillStyle = halo;
         ctx.fillRect(0, 0, w, h);
+
+        if (this.campfirePos) {
+          const fx = w / 2 + (this.campfirePos.x - this.camX) * this.camZoom;
+          const fy = h / 2 + (this.campfirePos.y - 25 - this.camY) * this.camZoom;
+          const fireHalo = ctx.createRadialGradient(fx, fy, 16, fx, fy, 260);
+          fireHalo.addColorStop(0, 'rgba(255, 185, 86, 0.34)');
+          fireHalo.addColorStop(1, 'rgba(255, 160, 64, 0)');
+          ctx.fillStyle = fireHalo;
+          ctx.fillRect(0, 0, w, h);
+        }
       }
       ctx.restore();
     }
@@ -1666,7 +2293,12 @@ export class ClearingScene implements Scene {
   }
 
   private renderInterior(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const bgKey = this.interior === 'tent' ? 'tent_interior_bg' : 'boot_interior_bg';
+    const bgKey =
+      this.interior === 'tent'
+        ? 'tent_interior_bg'
+        : this.interior === 'house'
+          ? 'house_interior_bg'
+          : 'boot_interior_bg';
     const bg = this.app.getTexture(bgKey);
     if (bg) {
       ctx.drawImage(bg, 0, 0, w, h);
@@ -1677,20 +2309,25 @@ export class ClearingScene implements Scene {
 
     const drawList: { ySort: number; draw: () => void }[] = [];
 
-    if (this.interior === 'tent') {
+    if (this.interior === 'tent' || this.interior === 'house') {
+      const isHouse = this.interior === 'house';
+      const bagPos = isHouse ? HOUSE_SLEEPING_BAG : TENT_SLEEPING_BAG;
+      const boxPos = isHouse ? HOUSE_STORAGE_BOX : TENT_STORAGE_BOX;
+      const bigPos = isHouse ? HOUSE_BIG_BOX : TENT_BIG_BOX;
+
       if (this.sleepingBagPlaced) {
         const bagTex = this.app.getTexture('sleeping_bag');
         if (bagTex) {
           drawList.push({
-            ySort: TENT_SLEEPING_BAG.y,
+            ySort: bagPos.y,
             draw: () => {
               const dh = 108;
               const dw = (bagTex.width / bagTex.height) * dh;
               ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
               ctx.beginPath();
-              ctx.ellipse(TENT_SLEEPING_BAG.x, TENT_SLEEPING_BAG.y - 3, 62, 19, 0, 0, Math.PI * 2);
+              ctx.ellipse(bagPos.x, bagPos.y - 3, 62, 19, 0, 0, Math.PI * 2);
               ctx.fill();
-              ctx.drawImage(bagTex, TENT_SLEEPING_BAG.x - dw / 2, TENT_SLEEPING_BAG.y - dh + 12, dw, dh);
+              ctx.drawImage(bagTex, bagPos.x - dw / 2, bagPos.y - dh + 12, dw, dh);
             }
           });
         }
@@ -1698,8 +2335,15 @@ export class ClearingScene implements Scene {
       if (this.storageBoxPlaced) {
         const boxTex = this.app.getTexture('storage_box');
         drawList.push({
-          ySort: TENT_STORAGE_BOX.y,
-          draw: () => this.renderStorageBoxInTent(ctx, boxTex)
+          ySort: boxPos.y,
+          draw: () => this.renderStorageBoxInTent(ctx, boxTex, boxPos.x, boxPos.y)
+        });
+      }
+      if (this.bigBoxPlaced) {
+        const bigTex = this.app.getTexture('big_box');
+        drawList.push({
+          ySort: bigPos.y,
+          draw: () => this.renderBigBoxInShelter(ctx, bigTex, bigPos.x, bigPos.y, isHouse ? 104 : 84)
         });
       }
     } else if (this.interior === 'boot') {
@@ -1735,13 +2379,17 @@ export class ClearingScene implements Scene {
     drawList.sort((a, b) => a.ySort - b.ySort);
     for (const item of drawList) item.draw();
 
-    // Gentle snow falling in the woods surrounding your tent during Winter
-    if (this.interior === 'tent' && this.timeSystem.isWinter()) {
+    // Gentle snow falling in the woods surrounding your tent or oak house during Winter
+    if ((this.interior === 'tent' || this.interior === 'house') && this.timeSystem.isWinter()) {
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, 0, w, h);
-      // Exclude the sheltered tent interior oval so snow falls outside the leaf walls
-      ctx.ellipse(640, 415, 295, 215, 0, 0, Math.PI * 2, true);
+      if (this.interior === 'house') {
+        ctx.ellipse(640, 392, 418, 328, 0, 0, Math.PI * 2, true);
+      } else {
+        // Exclude the sheltered tent interior oval so snow falls outside the leaf walls
+        ctx.ellipse(640, 415, 295, 215, 0, 0, Math.PI * 2, true);
+      }
       ctx.clip('evenodd');
       for (const sf of this.snowflakes) {
         const sx = ((sf.x - (this.camX - w / 2)) % w + w) % w;
@@ -1755,15 +2403,23 @@ export class ClearingScene implements Scene {
     }
 
     // Context badge inside interior
+    const exitX = this.interior === 'house' ? 755 : 640;
     const exitY = this.interior === 'tent' ? 540 : 595;
-    const exitR = this.interior === 'tent' ? 70 : 75;
-    if (Math.hypot(this.player.x - 640, this.player.y - exitY) < exitR) {
-      this.renderInteractBadge(ctx, 640, exitY - 22, '[E] Exit');
-    } else if (this.interior === 'tent') {
-      if (this.sleepingBagPlaced && Math.hypot(this.player.x - TENT_SLEEPING_BAG.x, this.player.y - TENT_SLEEPING_BAG.y) < 115) {
-        this.renderInteractBadge(ctx, TENT_SLEEPING_BAG.x, 320, '[E] Sleep');
-      } else if (this.storageBoxPlaced && Math.hypot(this.player.x - TENT_STORAGE_BOX.x, this.player.y - TENT_STORAGE_BOX.y) < 115) {
-        this.renderInteractBadge(ctx, TENT_STORAGE_BOX.x, 320, '[E] Open Box');
+    const exitR = this.interior === 'tent' ? 70 : this.interior === 'house' ? 78 : 75;
+    if (Math.hypot(this.player.x - exitX, this.player.y - exitY) < exitR) {
+      this.renderInteractBadge(ctx, exitX, exitY - 22, '[E] Exit');
+    } else if (this.interior === 'tent' || this.interior === 'house') {
+      const isHouse = this.interior === 'house';
+      const bagPos = isHouse ? HOUSE_SLEEPING_BAG : TENT_SLEEPING_BAG;
+      const boxPos = isHouse ? HOUSE_STORAGE_BOX : TENT_STORAGE_BOX;
+      const bigPos = isHouse ? HOUSE_BIG_BOX : TENT_BIG_BOX;
+
+      if (this.sleepingBagPlaced && Math.hypot(this.player.x - bagPos.x, this.player.y - bagPos.y) < 115) {
+        this.renderInteractBadge(ctx, bagPos.x, bagPos.y - 105, '[E] Sleep');
+      } else if (this.storageBoxPlaced && Math.hypot(this.player.x - boxPos.x, this.player.y - boxPos.y) < 115) {
+        this.renderInteractBadge(ctx, boxPos.x, boxPos.y - 100, '[E] Open Box');
+      } else if (this.bigBoxPlaced && Math.hypot(this.player.x - bigPos.x, this.player.y - bigPos.y) < 120) {
+        this.renderInteractBadge(ctx, bigPos.x, bigPos.y - 105, '[E] Open Big Box');
       }
     } else if (this.interior === 'boot' && Math.hypot(this.player.x - 540, this.player.y - 440) < 155) {
       this.renderInteractBadge(ctx, 540, 290, '[E] Talk');
@@ -1771,12 +2427,15 @@ export class ClearingScene implements Scene {
   }
 
   /**
-   * Renders the tent's woven Storage Box with any stored items peeking out from inside,
+   * Renders the woven Storage Box with any stored items peeking out from inside,
    * layered behind the basket's braided front rim so items sit naturally inside the opening.
    */
-  private renderStorageBoxInTent(ctx: CanvasRenderingContext2D, boxTex?: HTMLImageElement): void {
-    const cx = TENT_STORAGE_BOX.x;
-    const cy = TENT_STORAGE_BOX.y;
+  private renderStorageBoxInTent(
+    ctx: CanvasRenderingContext2D,
+    boxTex: HTMLImageElement | undefined,
+    cx: number = TENT_STORAGE_BOX.x,
+    cy: number = TENT_STORAGE_BOX.y
+  ): void {
     const dh = 92;
     const dw = boxTex && boxTex.height > 0 ? (boxTex.width / boxTex.height) * dh : 114;
     const bx = cx - dw / 2;
@@ -1866,15 +2525,99 @@ export class ClearingScene implements Scene {
     }
   }
 
+  /**
+   * Renders the 10-slot Big Box hamper inside the Tent or Basic House, layering stored items
+   * behind the woven front rim so everything stored is visibly tucked inside.
+   */
+  private renderBigBoxInShelter(
+    ctx: CanvasRenderingContext2D,
+    boxTex: HTMLImageElement | undefined,
+    cx: number,
+    cy: number,
+    dh: number
+  ): void {
+    const dw = boxTex && boxTex.height > 0 ? (boxTex.width / boxTex.height) * dh : dh * 1.2;
+    const bx = cx - dw / 2;
+    const by = cy - dh + 10;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(28, 17, 8, 0.30)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 2, dw * 0.48, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 1. Back rim, hollow interior, and base
+    if (boxTex) {
+      ctx.drawImage(boxTex, bx, by, dw, dh);
+    } else {
+      ctx.save();
+      ctx.fillStyle = '#5c3c1d';
+      ctx.strokeStyle = '#2b1a0e';
+      ctx.lineWidth = 2.5;
+      ctx.fillRect(bx + 6, by + 12, dw - 12, dh - 18);
+      ctx.strokeRect(bx + 6, by + 12, dw - 12, dh - 18);
+      ctx.restore();
+    }
+
+    // 2. Stored items tucked inside the open hamper (up to 10 slots)
+    const stored = this.bigStorageInventory.slots.filter((s): s is BagSlot => s !== null);
+    if (stored.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bx + dw * 0.06, by - dh * 0.18, dw * 0.88, dh * 0.78);
+      ctx.clip();
+
+      ctx.shadowColor = 'rgba(22, 12, 4, 0.45)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 2;
+
+      for (let i = 0; i < Math.min(stored.length, BIG_BOX_ITEM_SLOTS.length); i++) {
+        const slot = stored[i];
+        const itemTex = this.app.getTexture(ITEMS[slot.id].textureKey);
+        if (!itemTex) continue;
+
+        const [u, v, sizeFrac, rot] = BIG_BOX_ITEM_SLOTS[i];
+        const maxDim = dh * sizeFrac;
+        const scale = Math.min(maxDim / itemTex.width, maxDim / itemTex.height);
+        const iw = itemTex.width * scale;
+        const ih = itemTex.height * scale;
+
+        ctx.save();
+        ctx.translate(bx + dw * u, by + dh * v);
+        ctx.rotate(rot);
+        ctx.drawImage(itemTex, -iw / 2, -ih / 2, iw, ih);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 3. Re-draw the front rim & exterior walls over the lower portion of stored items
+    if (boxTex && stored.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      BIG_BOX_FRONT_RIM.forEach(([u, v], idx) => {
+        const px = bx + dw * u;
+        const py = by + dh * v;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.clip();
+      ctx.drawImage(boxTex, bx, by, dw, dh);
+      ctx.restore();
+    }
+  }
+
   private renderGroundShadows(ctx: CanvasRenderingContext2D): void {
     const isWinter = this.timeSystem.isWinter();
     // Props soft ink-wash shadows
     for (const prop of this.props) {
       if (prop.kind === 'forage' && (prop.charges <= 0 || (isWinter && prop.winterDormant))) continue;
+      if (prop.id === 'npc_claud' && (this.isClaudInside() || this.claudVisitingClearing)) continue;
       if (prop.itemType === 'leaf' || prop.itemType === 'stick') continue;
       ctx.fillStyle = 'rgba(34, 21, 10, 0.28)';
       ctx.beginPath();
-      const rx = prop.kind === 'tent' ? 76 : 46;
+      const rx = prop.kind === 'tent' ? 76 : prop.kind === 'mailbox' ? 24 : prop.kind === 'campfire' ? 40 : 46;
       ctx.ellipse(prop.x, prop.y - 2, rx, rx * 0.32, 0, 0, Math.PI * 2);
       ctx.fill();
     }

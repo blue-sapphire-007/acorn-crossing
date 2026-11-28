@@ -98,6 +98,9 @@ export function isWalkable(x: number, y: number, flying: boolean): boolean {
 export const POINTS = {
   playerStart: { x: HOME.x + 780, y: HOME.y + 585 },
   sparrowStart: { x: HOME.x + 885, y: HOME.y + 580 },
+  claudClearingVisit: { x: HOME.x + 1085, y: HOME.y + 560 },
+  oakTreeBase: { x: HOME.x + 1350, y: HOME.y + 528 },
+  mailboxSpot: { x: HOME.x + 655, y: HOME.y + 605 },
   claud: { x: BOOT.x + 1235, y: BOOT.y + 610 },
   bootDoor: { x: BOOT.x + 1110, y: BOOT.y + 560 },
   lakeShore: { x: LAKE.x + 1120, y: LAKE.y + 690 },

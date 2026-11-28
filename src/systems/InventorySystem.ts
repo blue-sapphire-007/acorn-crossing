@@ -12,7 +12,13 @@ export type ItemId =
   | 'storage_box'
   | 'rough_cloth'
   | 'rough_blanket'
-  | 'sleeping_bag';
+  | 'sleeping_bag'
+  | 'flimsy_axe'
+  | 'flimsy_shovel'
+  | 'flimsy_door'
+  | 'big_box'
+  | 'campfire'
+  | 'grilled_mushroom';
 
 export interface ItemDef {
   id: ItemId;
@@ -43,7 +49,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   mushroom: {
     id: 'mushroom',
     name: 'Woodland Mushroom',
-    description: 'Earthy forest mushrooms. Edible raw (+22 Hunger, +6 Health).',
+    description: 'Earthy forest mushrooms. Edible raw (+22 Hunger, +6 Health) or grill over a Campfire.',
     textureKey: 'mushroom_log',
     maxStack: 30,
     actionHint: 'Press [R] or click Use to eat (+22 Hunger)'
@@ -66,21 +72,21 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   stick: {
     id: 'stick',
     name: 'Dry Oak Stick',
-    description: 'Seasoned fallen branch segment used for tents, storage boxes, and tools.',
+    description: 'Seasoned fallen branch segment used for tents, storage boxes, doors, and campfires.',
     textureKey: 'fallen_stick',
     maxStack: 30
   },
   grass: {
     id: 'grass',
     name: 'Tall Meadow Grass',
-    description: 'Tough golden grass blades. Used for tents, storage boxes, and weaving rough cloth.',
+    description: 'Tough golden grass blades. Used for tents, storage boxes, doors, and rough cloth.',
     textureKey: 'grass_tuft',
     maxStack: 30
   },
   stone: {
     id: 'stone',
     name: 'Forest Stone',
-    description: 'Smooth mossy pebbles and stones gathered for sturdy building projects.',
+    description: 'Smooth mossy pebbles and stones gathered for campfires and sturdy building projects.',
     textureKey: 'stone_cluster',
     maxStack: 30
   },
@@ -105,7 +111,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     description: 'Simple hand-woven grass and twig basket with 5 storage slots that work like your bag.',
     textureKey: 'storage_box',
     maxStack: 5,
-    actionHint: 'Enter your tent and press [E] to place your Storage Box!'
+    actionHint: 'Enter your tent or house and press [E] to place your Storage Box!'
   },
   rough_cloth: {
     id: 'rough_cloth',
@@ -124,10 +130,57 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   sleeping_bag: {
     id: 'sleeping_bag',
     name: 'Sleeping Bag',
-    description: 'Cozy leaf-lined sleeping bag. Place it inside your tent to sleep until morning.',
+    description: 'Cozy leaf-lined sleeping bag. Place it inside your tent or house to sleep until morning.',
     textureKey: 'sleeping_bag',
     maxStack: 5,
-    actionHint: 'Enter your tent and press [E] to place your Sleeping Bag!'
+    actionHint: 'Enter your tent or house and press [E] to place your Sleeping Bag!'
+  },
+  flimsy_axe: {
+    id: 'flimsy_axe',
+    name: 'Flimsy Axe',
+    description: 'A gift from Claud! Carry it to chop +1 bonus stick whenever you gather sticks.',
+    textureKey: 'flimsy_axe',
+    maxStack: 1
+  },
+  flimsy_shovel: {
+    id: 'flimsy_shovel',
+    name: 'Flimsy Shovel',
+    description: 'A gift from Claud! Use it [E] at the base of the giant oak tree to hollow out your Basic House.',
+    textureKey: 'flimsy_shovel',
+    maxStack: 1,
+    actionHint: 'Walk up to the giant oak trunk in your clearing and press [E] to dig!'
+  },
+  flimsy_door: {
+    id: 'flimsy_door',
+    name: 'Flimsy Door',
+    description: 'Lashed from 10 sticks and 5 grass. Fit it onto your hollowed-out oak tree base to finish your Basic House!',
+    textureKey: 'flimsy_door',
+    maxStack: 5,
+    actionHint: 'Press [E] at the hollowed oak trunk base to build your Basic House!'
+  },
+  big_box: {
+    id: 'big_box',
+    name: 'Big Box',
+    description: 'A sturdy hand-woven hamper with 10 storage slots. Place it inside your Tent or Basic House!',
+    textureKey: 'big_box',
+    maxStack: 5,
+    actionHint: 'Enter your Basic House or Tent and press [E] to place your Big Box!'
+  },
+  campfire: {
+    id: 'campfire',
+    name: 'Campfire',
+    description: 'A warm ring of 10 stones and 6 sticks. Keeps you warm in snowy winter and grills mushrooms!',
+    textureKey: 'campfire',
+    maxStack: 5,
+    actionHint: 'Press [E] in the open clearing to light your Campfire!'
+  },
+  grilled_mushroom: {
+    id: 'grilled_mushroom',
+    name: 'Grilled Mushroom',
+    description: 'Hearty woodland mushroom roasted over a campfire (+45 Hunger, +22 Health).',
+    textureKey: 'grilled_mushroom',
+    maxStack: 30,
+    actionHint: 'Press [R] or click Use to eat (+45 Hunger, +22 Health)'
   }
 };
 

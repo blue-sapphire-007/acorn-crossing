@@ -52,5 +52,15 @@ export const ASSET_MANIFEST: AssetDefinition[] = [
 
   // Enterable interiors
   { key: 'tent_interior_bg', url: './assets/tent_interior_bg.jpg' },
-  { key: 'boot_interior_bg', url: './assets/boot_interior_bg.jpg' }
+  { key: 'boot_interior_bg', url: './assets/boot_interior_bg.jpg' },
+  { key: 'house_interior_bg', url: './assets/house_interior_bg.jpg' },
+
+  // Chapter 2 & 3 tools, furniture, and structures
+  { key: 'flimsy_axe', url: './assets/flimsy_axe.png' },
+  { key: 'flimsy_shovel', url: './assets/flimsy_shovel.png' },
+  { key: 'flimsy_door', url: './assets/flimsy_door.png' },
+  { key: 'campfire', url: './assets/campfire.png' },
+  { key: 'grilled_mushroom', url: './assets/grilled_mushroom.png' },
+  { key: 'big_box', url: './assets/big_box.png' },
+  { key: 'mailbox', url: './assets/mailbox.png' }
 ];

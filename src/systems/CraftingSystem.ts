@@ -8,6 +8,7 @@ export interface CraftingRecipe {
   outputCount: number;
   description: string;
   ingredients: { id: ItemId; required: number }[];
+  requiresCampfire?: boolean;
 }
 
 export const PHASE1_RECIPES: CraftingRecipe[] = [
@@ -59,11 +60,59 @@ export const PHASE1_RECIPES: CraftingRecipe[] = [
     name: 'Sleeping Bag',
     outputId: 'sleeping_bag',
     outputCount: 1,
-    description: 'You need a sleeping bag inside your tent in order to sleep through the night.',
+    description: 'You need a sleeping bag inside your tent or house in order to sleep through the night.',
     ingredients: [
       { id: 'rough_blanket', required: 1 },
       { id: 'leaf', required: 2 }
     ]
+  }
+];
+
+export const PHASE2_RECIPES: CraftingRecipe[] = [
+  {
+    id: 'flimsy_door',
+    name: 'Flimsy Door',
+    outputId: 'flimsy_door',
+    outputCount: 1,
+    description: 'For your Basic House! Hollow out the giant oak base with your Flimsy Shovel, then fit this door.',
+    ingredients: [
+      { id: 'stick', required: 10 },
+      { id: 'grass', required: 5 }
+    ]
+  },
+  {
+    id: 'big_box',
+    name: 'Big Box (10 Slots)',
+    outputId: 'big_box',
+    outputCount: 1,
+    description: 'A large hand-woven hamper with 10 storage slots. Place it inside your Basic House or Tent!',
+    ingredients: [
+      { id: 'stick', required: 15 },
+      { id: 'grass', required: 8 }
+    ]
+  },
+  {
+    id: 'campfire',
+    name: 'Campfire',
+    outputId: 'campfire',
+    outputCount: 1,
+    description: 'Place outdoors in your clearing. Keeps you warm in the winter snow and lets you grill mushrooms!',
+    ingredients: [
+      { id: 'stone', required: 10 },
+      { id: 'stick', required: 6 }
+    ]
+  },
+  {
+    id: 'grilled_mushroom',
+    name: 'Grilled Mushroom',
+    outputId: 'grilled_mushroom',
+    outputCount: 1,
+    description: 'Stand next to your lit Campfire to roast a hearty mushroom (+45 Hunger, +22 Health).',
+    ingredients: [
+      { id: 'stick', required: 1 },
+      { id: 'mushroom', required: 1 }
+    ],
+    requiresCampfire: true
   }
 ];
 
