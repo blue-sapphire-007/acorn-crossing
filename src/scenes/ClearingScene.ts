@@ -9,7 +9,8 @@ import { FogOfWar } from '../systems/FogOfWar.ts';
 import { CollageMap } from '../ui/CollageMap.ts';
 import { NotebookModal } from '../ui/NotebookModal.ts';
 import { TimeSystem } from '../systems/TimeSystem.ts';
-import { WORLD_W, WORLD_H, CELL_W, CELL_H, LANDMARKS, POINTS, WorldBackground, isWalkable, pointInBlocker, generateZoneSpawns } from '../world/WorldLayout.ts';
+import type { Season } from '../systems/TimeSystem.ts';
+import { WORLD_W, WORLD_H, CELL_W, CELL_H, LANDMARKS, POINTS, WorldBackground, isWalkable, pointInBlocker, generateZoneSpawns, seededRandom } from '../world/WorldLayout.ts';
 import type { Blocker } from '../world/WorldLayout.ts';
 
 interface WorldProp {
@@ -24,6 +25,7 @@ interface WorldProp {
   charges: number;
   maxCharges: number;
   respawnTimer: number;
+  winterDormant?: boolean;
   label?: string;
 }
 
@@ -56,6 +58,17 @@ interface FloatingLeaf {
   rot: number;
   vRot: number;
   scale: number;
+}
+
+interface Snowflake {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  swayPhase: number;
+  swaySpeed: number;
+  alpha: number;
 }
 
 const CLAUD_LINES = [
@@ -189,6 +202,8 @@ export class ClearingScene implements Scene {
   private props: WorldProp[] = [];
   private dust: DustParticle[] = [];
   private fallingLeaves: FloatingLeaf[] = [];
+  private snowflakes: Snowflake[] = [];
+  private snowPatches: { x: number; y: number; rx: number; ry: number; alpha: number }[] = [];
   private tentBuilt: boolean = false;
   private tentPos: { x: number; y: number } | null = null;
   private sleepingBagPlaced: boolean = false;
@@ -237,15 +252,28 @@ export class ClearingScene implements Scene {
     this.props = [];
     this.dust = [];
     this.fallingLeaves = [];
+    this.snowflakes = [];
+    this.snowPatches = [];
     this.discovered = new Set(['home']);
     this.claudLineIndex = 0;
 
-    // Debug / later-chapter hook: ?sweetpea=1 brings the travelling wagon early
+    // Debug / later-chapter hooks: ?sweetpea=1, ?winter=1, ?day=15
     const params = new URLSearchParams(window.location.search);
     this.storyFlags.sweetpeaArrived = params.get('sweetpea') === '1';
+    if (params.get('winter') === '1') {
+      this.timeSystem.month = 2;
+      this.timeSystem.day = 1;
+    } else if (params.has('day')) {
+      const parsedDay = Number(params.get('day'));
+      if (Number.isFinite(parsedDay) && parsedDay >= 1 && parsedDay <= 15) {
+        this.timeSystem.day = Math.floor(parsedDay);
+      }
+    }
 
     this.populateClearing();
     this.populateWorld();
+    this.markWinterDormancy();
+    this.applySeasonToWorld();
     this.buildHotspots();
 
     // The home clearing is already known; the rest of the woods start under fog
@@ -264,10 +292,108 @@ export class ClearingScene implements Scene {
       });
     }
 
-    this.showToast('Welcome to Chapter 1: Fall! Gather Sticks, Leaves & Grass to build a Tent. Press [N] for Notebook or [M] for Map.', 5.5);
+    // Layered winter snowflakes (wrapped around the camera view when snowing)
+    for (let i = 0; i < 120; i++) {
+      const depth = 0.45 + Math.random() * 0.95;
+      this.snowflakes.push({
+        x: this.camX + (Math.random() - 0.5) * 1800,
+        y: this.camY + (Math.random() - 0.5) * 1100,
+        vx: -14 - Math.random() * 22 * depth,
+        vy: (32 + Math.random() * 44) * depth,
+        radius: 1.6 + depth * 2.4,
+        swayPhase: Math.random() * Math.PI * 2,
+        swaySpeed: 1.1 + Math.random() * 1.6,
+        alpha: 0.45 + Math.random() * 0.48
+      });
+    }
+
+    // Soft painterly snowdrifts scattered across the 3x3 world for Winter ground atmosphere
+    const snowRnd = seededRandom(20261201);
+    for (let i = 0; i < 150; i++) {
+      this.snowPatches.push({
+        x: 120 + snowRnd() * (WORLD_W - 240),
+        y: 160 + snowRnd() * (WORLD_H - 260),
+        rx: 48 + snowRnd() * 115,
+        ry: 18 + snowRnd() * 44,
+        alpha: 0.14 + snowRnd() * 0.18
+      });
+    }
+
+    if (this.timeSystem.isWinter()) {
+      this.showToast('❄ Chapter 2: Winter — Day 1! Snow is falling, and food & supplies are scarce.', 6.0);
+    } else {
+      this.showToast('Welcome to Chapter 1: Fall! Gather Sticks, Leaves & Grass to build a Tent. Press [N] for Notebook or [M] for Map.', 5.5);
+    }
   }
 
   public exit(): void {}
+
+  /**
+   * Deterministically marks a majority of forageable food & material spots as
+   * dormant during Winter (~65% of food and ~55% of supplies buried/barren),
+   * while guaranteeing a small handful remain in the clearing & woods.
+   */
+  private markWinterDormancy(): void {
+    const foodTypes = new Set<ItemId>(['berry', 'seed', 'mushroom']);
+    const seenByType = new Map<string, number>();
+
+    for (const prop of this.props) {
+      if (prop.kind !== 'forage' || !prop.itemType) continue;
+      const isHome = !prop.id.startsWith('wild_');
+      const key = `${isHome ? 'home' : 'wild'}_${prop.itemType}`;
+      const idx = seenByType.get(key) ?? 0;
+      seenByType.set(key, idx + 1);
+
+      if (foodTypes.has(prop.itemType)) {
+        // Keep ~1/3 of food sources (always keeping index 0 in the home clearing)
+        prop.winterDormant = idx % 3 !== 0;
+      } else {
+        // Keep ~45% of building/craft supplies (always keeping index 0 in each group)
+        prop.winterDormant = idx % 2 === 1 && !(isHome && idx === 1 && (prop.itemType === 'stick' || prop.itemType === 'leaf'));
+      }
+    }
+  }
+
+  /** Applies the current season's resource abundance/scarcity to world forageables. */
+  private applySeasonToWorld(): void {
+    const winter = this.timeSystem.isWinter();
+    for (const prop of this.props) {
+      if (prop.kind !== 'forage') continue;
+      if (winter) {
+        if (prop.winterDormant) {
+          prop.respawnTimer = 0;
+        } else {
+          const winterMax = Math.max(1, Math.ceil(prop.maxCharges * 0.5));
+          prop.charges = Math.min(prop.charges, winterMax);
+        }
+      } else {
+        prop.charges = prop.maxCharges;
+        prop.respawnTimer = 0;
+      }
+    }
+  }
+
+  private handleDayAdvance(prevSeason: Season, slept: boolean): void {
+    const newSeason = this.timeSystem.getSeason();
+    const day = this.timeSystem.day;
+
+    if (prevSeason !== newSeason) {
+      this.applySeasonToWorld();
+      if (newSeason === 'Winter') {
+        this.app.audio.playCraftSuccess();
+        this.showToast('❄ Chapter 2: Winter — Day 1! Snow has begun to fall, and food & supplies grow scarce.', 6.5);
+      } else {
+        this.showToast(`Chapter ${this.timeSystem.getChapter()}: ${newSeason} — Day ${day} begins!`, 5.0);
+      }
+      return;
+    }
+
+    if (slept) {
+      this.showToast(`Slept soundly in your Sleeping Bag! Welcome to Day ${day} of ${newSeason}.`, 4.5);
+    } else {
+      this.showToast(`Day ${day} of ${newSeason} begins!`, 3.5);
+    }
+  }
 
   /** Called by later story beats (or ?sweetpea=1) to bring Sweetpea's wagon to her post. */
   public arriveSweetpea(): void {
@@ -538,11 +664,12 @@ export class ClearingScene implements Scene {
 
     // Advance morning-night cycle (4 min day, 2 min night, 15-day month)
     const prevNight = this.timeSystem.isNight();
+    const prevSeason = this.timeSystem.getSeason();
     const newDay = this.timeSystem.update(dt);
     if (!prevNight && this.timeSystem.isNight()) {
       this.showToast('Night falls over the woods… head to your Tent & Sleeping Bag to rest until morning.', 4.5);
     } else if (newDay) {
-      this.showToast(`Day ${this.timeSystem.day} of Fall begins!`, 3.5);
+      this.handleDayAdvance(prevSeason, false);
     }
 
     // Quick-consume / companion keys
@@ -569,6 +696,23 @@ export class ClearingScene implements Scene {
     // 8-directional WASD movement
     this.updateMovement(dt);
 
+    // Keep winter snowfall drifting smoothly even while inside the tent
+    const isWinter = this.timeSystem.isWinter();
+    if (isWinter) {
+      for (const sf of this.snowflakes) {
+        sf.swayPhase += sf.swaySpeed * dt;
+        sf.x += (sf.vx + Math.sin(sf.swayPhase) * 18) * dt;
+        sf.y += sf.vy * dt;
+        if (sf.x > this.camX + 900) sf.x -= 1800;
+        if (sf.x < this.camX - 900) sf.x += 1800;
+        if (sf.y > this.camY + 560) {
+          sf.y -= 1120;
+          sf.x = this.camX + (Math.random() - 0.5) * 1800;
+        }
+        if (sf.y < this.camY - 560) sf.y += 1120;
+      }
+    }
+
     if (this.interior !== 'none') {
       return;
     }
@@ -590,18 +734,20 @@ export class ClearingScene implements Scene {
       }
     }
 
-    // Respawn depleted forageables over time so player never soft-locks
+    // Respawn depleted forageables over time (much slower and scarcer in Winter)
+    const respawnSeconds = isWinter ? 65 : 22;
     for (const prop of this.props) {
       if (prop.kind === 'forage' && prop.charges <= 0) {
+        if (isWinter && prop.winterDormant) continue;
         prop.respawnTimer += dt;
-        if (prop.respawnTimer >= 22) {
-          prop.charges = prop.maxCharges;
+        if (prop.respawnTimer >= respawnSeconds) {
+          prop.charges = isWinter ? Math.max(1, Math.ceil(prop.maxCharges * 0.5)) : prop.maxCharges;
           prop.respawnTimer = 0;
         }
       }
     }
 
-    // Update leaf dust particles
+    // Update leaf/snow dust particles
     for (let i = this.dust.length - 1; i >= 0; i--) {
       const p = this.dust[i];
       p.x += p.vx * dt;
@@ -610,18 +756,20 @@ export class ClearingScene implements Scene {
       if (p.life <= 0) this.dust.splice(i, 1);
     }
 
-    // Update drifting canopy autumn leaves (wrapped around the camera view)
-    for (const lf of this.fallingLeaves) {
-      lf.x += lf.vx * dt;
-      lf.y += lf.vy * dt;
-      lf.rot += lf.vRot * dt;
-      if (lf.x > this.camX + 900) lf.x -= 1800;
-      if (lf.x < this.camX - 900) lf.x += 1800;
-      if (lf.y > this.camY + 560) {
-        lf.y -= 1120;
-        lf.x = this.camX + (Math.random() - 0.5) * 1800;
+    // Update drifting canopy autumn leaves when not snowing
+    if (!isWinter) {
+      for (const lf of this.fallingLeaves) {
+        lf.x += lf.vx * dt;
+        lf.y += lf.vy * dt;
+        lf.rot += lf.vRot * dt;
+        if (lf.x > this.camX + 900) lf.x -= 1800;
+        if (lf.x < this.camX - 900) lf.x += 1800;
+        if (lf.y > this.camY + 560) {
+          lf.y -= 1120;
+          lf.x = this.camX + (Math.random() - 0.5) * 1800;
+        }
+        if (lf.y < this.camY - 560) lf.y += 1120;
       }
-      if (lf.y < this.camY - 560) lf.y += 1120;
     }
 
     // Lift the fog around the acorn — Maple Leaf sees much further from the sky
@@ -772,7 +920,9 @@ export class ClearingScene implements Scene {
   }
 
   private spawnLeafDust(x: number, y: number): void {
-    const palette = ['#d89b44', '#b87932', '#e4bc74', '#8f632e'];
+    const palette = this.timeSystem.isWinter()
+      ? ['#eef6ff', '#d6e7f7', '#bfd6ec', '#ffffff']
+      : ['#d89b44', '#b87932', '#e4bc74', '#8f632e'];
     for (let i = 0; i < 2; i++) {
       this.dust.push({
         x: x + (Math.random() - 0.5) * 18,
@@ -1018,12 +1168,13 @@ export class ClearingScene implements Scene {
   }
 
   private sleepInBag(): void {
+    const prevSeason = this.timeSystem.getSeason();
     this.timeSystem.sleepToNextMorning();
     this.player.health = this.player.maxHealth;
     this.player.hunger = Math.max(this.player.hunger, 65);
     this.sparrow.energy = this.sparrow.maxEnergy;
     this.app.audio.playCraftSuccess();
-    this.showToast(`Slept soundly in your Sleeping Bag! Welcome to Day ${this.timeSystem.day} of Fall.`, 4.5);
+    this.handleDayAdvance(prevSeason, true);
   }
 
   private enterInterior(which: 'tent' | 'boot'): void {
@@ -1212,10 +1363,11 @@ export class ClearingScene implements Scene {
   private findNearestInteractable(): WorldProp | null {
     let best: WorldProp | null = null;
     let bestDist = 98;
+    const isWinter = this.timeSystem.isWinter();
 
     for (const p of this.props) {
       if (p.kind !== 'forage' && p.kind !== 'tent') continue;
-      if (p.kind === 'forage' && p.charges <= 0) continue;
+      if (p.kind === 'forage' && (p.charges <= 0 || (isWinter && p.winterDormant))) continue;
       const d = Math.hypot(p.x - this.player.x, p.y - this.player.y);
       if (d < bestDist) {
         bestDist = d;
@@ -1298,17 +1450,23 @@ export class ClearingScene implements Scene {
       // 1. Hand-drawn watercolour zones (feathered together, only visible ones drawn)
       const halfW = w / 2 / this.camZoom;
       const halfH = h / 2 / this.camZoom;
+      const isWinter = this.timeSystem.isWinter();
       this.background.render(ctx, this.camX - halfW, this.camY - halfH, this.camX + halfW, this.camY + halfH);
+
+      // Soft wintry frost glaze & snowdrifts dusting the forest floor in Winter
+      if (isWinter) {
+        this.renderWinterGroundSnow(ctx, this.camX - halfW, this.camY - halfH, this.camX + halfW, this.camY + halfH);
+      }
 
       // 2. Ground shadows (always stay on the ground even during high flight!)
       this.renderGroundShadows(ctx);
 
-      // 3. Leaf dust particles on forest floor
+      // 3. Leaf / snow dust particles on forest floor
       for (const p of this.dust) {
         ctx.save();
         ctx.globalAlpha = Math.max(0, p.life / p.maxLife) * 0.75;
         ctx.fillStyle = p.color;
-        ctx.strokeStyle = '#3a2412';
+        ctx.strokeStyle = isWinter ? '#6c859e' : '#3a2412';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.ellipse(p.x, p.y, p.size, p.size * 0.65, 0.3, 0, Math.PI * 2);
@@ -1321,7 +1479,7 @@ export class ClearingScene implements Scene {
       const drawList: { ySort: number; draw: () => void }[] = [];
 
       for (const prop of this.props) {
-        if (prop.kind === 'forage' && prop.charges <= 0) continue;
+        if (prop.kind === 'forage' && (prop.charges <= 0 || (isWinter && prop.winterDormant))) continue;
         if (prop.id === 'npc_claud' && this.isClaudInside()) continue;
         if (Math.abs(prop.x - this.camX) > halfW + 260 || prop.y < this.camY - halfH - 60 || prop.y - prop.displayHeight > this.camY + halfH + 60) continue;
         drawList.push({
@@ -1364,7 +1522,7 @@ export class ClearingScene implements Scene {
         }
       }
 
-      // 6. Drifting golden oak leaves
+      // 6. Drifting golden oak leaves (Fall) or falling snowflakes (Winter)
       this.renderCanopyAtmosphere(ctx);
 
       ctx.restore();
@@ -1393,6 +1551,9 @@ export class ClearingScene implements Scene {
       coins: this.coins,
       day: this.timeSystem.day,
       month: this.timeSystem.month,
+      season: this.timeSystem.getSeason(),
+      chapter: this.timeSystem.getChapter(),
+      chapterRoman: this.timeSystem.getChapterRoman(),
       phase: this.timeSystem.getPhase(),
       isNight: this.timeSystem.isNight(),
       interior: this.interior,
@@ -1411,6 +1572,8 @@ export class ClearingScene implements Scene {
       birdMaxEnergy: this.sparrow.maxEnergy,
       day: this.timeSystem.day,
       month: this.timeSystem.month,
+      season: this.timeSystem.getSeason(),
+      chapter: this.timeSystem.getChapter(),
       phase: this.timeSystem.getPhase(),
       mapState: {
         fog: this.fog,
@@ -1424,34 +1587,82 @@ export class ClearingScene implements Scene {
     });
   }
 
+  private renderWinterGroundSnow(
+    ctx: CanvasRenderingContext2D,
+    viewX0: number,
+    viewY0: number,
+    viewX1: number,
+    viewY1: number
+  ): void {
+    ctx.save();
+    // Light wintry frost veil so the hand-drawn ground looks dusted with snow
+    ctx.fillStyle = 'rgba(224, 238, 252, 0.24)';
+    ctx.fillRect(viewX0, viewY0, viewX1 - viewX0, viewY1 - viewY0);
+
+    for (const patch of this.snowPatches) {
+      if (
+        patch.x + patch.rx < viewX0 ||
+        patch.x - patch.rx > viewX1 ||
+        patch.y + patch.ry < viewY0 ||
+        patch.y - patch.ry > viewY1
+      ) {
+        continue;
+      }
+      ctx.fillStyle = `rgba(244, 250, 255, ${patch.alpha})`;
+      ctx.beginPath();
+      ctx.ellipse(patch.x, patch.y, patch.rx, patch.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   private renderDayNightOverlay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const isWinter = this.timeSystem.isWinter();
+
     if (!this.timeSystem.isNight()) {
       const sunGrad = ctx.createLinearGradient(0, 0, 820, 560);
-      sunGrad.addColorStop(0, 'rgba(255, 224, 150, 0.22)');
-      sunGrad.addColorStop(0.55, 'rgba(255, 205, 120, 0.06)');
-      sunGrad.addColorStop(1, 'rgba(255, 205, 120, 0)');
+      if (isWinter) {
+        sunGrad.addColorStop(0, 'rgba(210, 232, 252, 0.22)');
+        sunGrad.addColorStop(0.55, 'rgba(188, 214, 240, 0.08)');
+        sunGrad.addColorStop(1, 'rgba(188, 214, 240, 0)');
+      } else {
+        sunGrad.addColorStop(0, 'rgba(255, 224, 150, 0.22)');
+        sunGrad.addColorStop(0.55, 'rgba(255, 205, 120, 0.06)');
+        sunGrad.addColorStop(1, 'rgba(255, 205, 120, 0)');
+      }
       ctx.fillStyle = sunGrad;
       ctx.fillRect(0, 0, w, h);
     }
 
     const ov = this.timeSystem.getAmbientOverlay();
-    if (ov.alpha <= 0.01) return;
-
-    ctx.save();
-    ctx.fillStyle = `rgba(${ov.r}, ${ov.g}, ${ov.b}, ${ov.alpha})`;
-    ctx.fillRect(0, 0, w, h);
-
-    // Cozy warm lantern halo around Acorn at night
-    if (this.timeSystem.isNight()) {
-      const sx = w / 2 + (this.player.x - this.camX) * this.camZoom;
-      const sy = h / 2 + (this.player.y - 45 - this.camY) * this.camZoom;
-      const halo = ctx.createRadialGradient(sx, sy, 18, sx, sy, 230);
-      halo.addColorStop(0, 'rgba(255, 210, 120, 0.24)');
-      halo.addColorStop(1, 'rgba(255, 210, 120, 0)');
-      ctx.fillStyle = halo;
+    if (ov.alpha > 0.01) {
+      ctx.save();
+      ctx.fillStyle = `rgba(${ov.r}, ${ov.g}, ${ov.b}, ${ov.alpha})`;
       ctx.fillRect(0, 0, w, h);
+
+      // Cozy warm lantern halo around Acorn at night
+      if (this.timeSystem.isNight()) {
+        const sx = w / 2 + (this.player.x - this.camX) * this.camZoom;
+        const sy = h / 2 + (this.player.y - 45 - this.camY) * this.camZoom;
+        const halo = ctx.createRadialGradient(sx, sy, 18, sx, sy, 230);
+        halo.addColorStop(0, 'rgba(255, 210, 120, 0.24)');
+        halo.addColorStop(1, 'rgba(255, 210, 120, 0)');
+        ctx.fillStyle = halo;
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.restore();
     }
-    ctx.restore();
+
+    // Gentle frosted screen-edge rim during Winter
+    if (isWinter) {
+      ctx.save();
+      const frostVig = ctx.createRadialGradient(w / 2, h / 2, h * 0.42, w / 2, h / 2, w * 0.64);
+      frostVig.addColorStop(0, 'rgba(220, 238, 255, 0)');
+      frostVig.addColorStop(1, 'rgba(206, 228, 248, 0.22)');
+      ctx.fillStyle = frostVig;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
   }
 
   private renderInterior(ctx: CanvasRenderingContext2D, w: number, h: number): void {
@@ -1523,6 +1734,25 @@ export class ClearingScene implements Scene {
 
     drawList.sort((a, b) => a.ySort - b.ySort);
     for (const item of drawList) item.draw();
+
+    // Gentle snow falling in the woods surrounding your tent during Winter
+    if (this.interior === 'tent' && this.timeSystem.isWinter()) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, w, h);
+      // Exclude the sheltered tent interior oval so snow falls outside the leaf walls
+      ctx.ellipse(640, 415, 295, 215, 0, 0, Math.PI * 2, true);
+      ctx.clip('evenodd');
+      for (const sf of this.snowflakes) {
+        const sx = ((sf.x - (this.camX - w / 2)) % w + w) % w;
+        const sy = ((sf.y - (this.camY - h / 2)) % h + h) % h;
+        ctx.fillStyle = `rgba(242, 249, 255, ${sf.alpha * 0.85})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sf.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     // Context badge inside interior
     const exitY = this.interior === 'tent' ? 540 : 595;
@@ -1637,9 +1867,10 @@ export class ClearingScene implements Scene {
   }
 
   private renderGroundShadows(ctx: CanvasRenderingContext2D): void {
+    const isWinter = this.timeSystem.isWinter();
     // Props soft ink-wash shadows
     for (const prop of this.props) {
-      if (prop.kind === 'forage' && prop.charges <= 0) continue;
+      if (prop.kind === 'forage' && (prop.charges <= 0 || (isWinter && prop.winterDormant))) continue;
       if (prop.itemType === 'leaf' || prop.itemType === 'stick') continue;
       ctx.fillStyle = 'rgba(34, 21, 10, 0.28)';
       ctx.beginPath();
@@ -1808,6 +2039,24 @@ export class ClearingScene implements Scene {
   }
 
   private renderCanopyAtmosphere(ctx: CanvasRenderingContext2D): void {
+    if (this.timeSystem.isWinter()) {
+      ctx.save();
+      for (const sf of this.snowflakes) {
+        ctx.fillStyle = `rgba(245, 251, 255, ${sf.alpha})`;
+        ctx.beginPath();
+        ctx.arc(sf.x, sf.y, sf.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (sf.radius > 2.8) {
+          ctx.strokeStyle = `rgba(170, 200, 226, ${sf.alpha * 0.45})`;
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+      return;
+    }
+
     const leafTex = this.app.getTexture('oak_leaf');
     if (leafTex) {
       for (const lf of this.fallingLeaves) {

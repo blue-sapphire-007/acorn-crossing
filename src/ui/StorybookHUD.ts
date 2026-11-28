@@ -20,6 +20,9 @@ export interface HudState {
   coins: number;
   day: number;
   month: number;
+  season: string;
+  chapter: number;
+  chapterRoman: string;
   phase: string;
   isNight: boolean;
   interior: 'none' | 'tent' | 'boot';
@@ -414,20 +417,21 @@ export class StorybookHUD {
   private renderSeasonBanner(ctx: CanvasRenderingContext2D, state: HudState): void {
     const cx = 640;
     const y = 18;
-    const w = 410;
+    const w = 438;
     const h = 58;
+    const winter = state.season === 'Winter';
 
     ctx.save();
-    ctx.fillStyle = 'rgba(242, 227, 198, 0.94)';
-    ctx.strokeStyle = '#2b1b0e';
+    ctx.fillStyle = winter ? 'rgba(236, 242, 248, 0.95)' : 'rgba(242, 227, 198, 0.94)';
+    ctx.strokeStyle = winter ? '#2c3c4f' : '#2b1b0e';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.roundRect(cx - w / 2, y, w, h, 10);
     ctx.fill();
     ctx.stroke();
 
-    // Sun / Moon dot
-    ctx.fillStyle = state.isNight ? '#3d4c8a' : '#e09d2c';
+    // Sun / Moon / Snowflake dot
+    ctx.fillStyle = state.isNight ? '#3d4c8a' : winter ? '#8dbbe0' : '#e09d2c';
     ctx.strokeStyle = '#2b1b0e';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -438,7 +442,11 @@ export class StorybookHUD {
     ctx.fillStyle = '#2b1a0e';
     ctx.font = '700 14.5px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`CHAPTER I: FALL  •  DAY ${state.day}/15  •  ${state.phase.toUpperCase()}`, cx + 6, y + 23);
+    ctx.fillText(
+      `CHAPTER ${state.chapterRoman}: ${state.season.toUpperCase()}  •  DAY ${state.day}/15  •  ${state.phase.toUpperCase()}`,
+      cx + 8,
+      y + 23
+    );
 
     const sticks = this.inventory.count('stick');
     const leaves = this.inventory.count('leaf');
@@ -447,8 +455,22 @@ export class StorybookHUD {
     const hasBagKit = this.inventory.count('sleeping_bag') > 0;
 
     let goalText = `Tent: ${Math.min(5, sticks)}/5 Sticks • ${Math.min(8, leaves)}/8 Leaves • ${Math.min(2, grass)}/2 Grass`;
-    if (state.tentBuilt && state.sleepingBagPlaced) {
-      goalText = '✓ Shelter & Sleeping Bag ready! Gather winter supplies.';
+    if (winter) {
+      if (state.tentBuilt && state.sleepingBagPlaced) {
+        goalText = '❄ Snow is falling! Food & supplies are scarce this winter.';
+      } else if (state.tentBuilt && hasBagKit) {
+        goalText = '❄ Winter is here! Enter your Tent [E] & place your Sleeping Bag.';
+      } else if (state.tentBuilt) {
+        goalText = '❄ Winter is here! Craft a Sleeping Bag [Tab] to stay sheltered.';
+      } else if (hasTentKit) {
+        goalText = '❄ Winter is here! Pitch your Tent [E] for shelter.';
+      } else {
+        goalText = '❄ Winter is here! Food & supplies are scarce — build a Tent!';
+      }
+    } else if (state.tentBuilt && state.sleepingBagPlaced) {
+      goalText = state.day >= 13
+        ? '✓ Shelter ready! Winter starts after Day 15 — stock up!'
+        : '✓ Shelter & Sleeping Bag ready! Gather winter supplies.';
     } else if (state.tentBuilt && hasBagKit) {
       goalText = 'Enter your Tent [E] and place your Sleeping Bag!';
     } else if (state.tentBuilt) {
@@ -459,7 +481,7 @@ export class StorybookHUD {
       goalText = 'Materials Ready! Open Bag [Tab / I] to craft Tent!';
     }
 
-    ctx.fillStyle = state.tentBuilt && state.sleepingBagPlaced ? '#2f6627' : '#6e471b';
+    ctx.fillStyle = winter ? '#2c4a6b' : state.tentBuilt && state.sleepingBagPlaced ? '#2f6627' : '#6e471b';
     ctx.font = '600 12px "Lora", Georgia, serif';
     ctx.fillText(goalText, cx, y + 44);
     ctx.restore();

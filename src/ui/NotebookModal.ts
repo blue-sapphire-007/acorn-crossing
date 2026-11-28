@@ -13,6 +13,8 @@ export interface NotebookState {
   birdMaxEnergy: number;
   day: number;
   month: number;
+  season: string;
+  chapter: number;
   phase: string;
   mapState: CollageMapState;
 }
@@ -141,7 +143,7 @@ export class NotebookModal {
     ctx.font = `700 15px ${HAND_FONT}`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(246, 234, 208, 0.92)';
-    ctx.fillText(`Month ${s.month} • Day ${s.day}/15 (${s.phase})   •   [N] or [Esc] to close Notebook`, sw / 2, sh - 18);
+    ctx.fillText(`Chapter ${s.chapter} • ${s.season} Day ${s.day}/15 (${s.phase})   •   [N] or [Esc] to close Notebook`, sw / 2, sh - 18);
     ctx.restore();
   }
 
