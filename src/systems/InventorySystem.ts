@@ -102,7 +102,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   storage_box: {
     id: 'storage_box',
     name: 'Storage Box',
-    description: 'Hand-lashed wooden chest with 5 storage slots that work just like your bag.',
+    description: 'Simple hand-woven grass and twig basket with 5 storage slots that work like your bag.',
     textureKey: 'storage_box',
     maxStack: 5,
     actionHint: 'Enter your tent and press [E] to place your Storage Box!'
