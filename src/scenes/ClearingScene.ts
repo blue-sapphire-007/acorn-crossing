@@ -1,7 +1,7 @@
 import { GameApp } from '../engine/GameApp.ts';
 import type { Scene } from '../engine/GameApp.ts';
 import { InventorySystem, ITEMS } from '../systems/InventorySystem.ts';
-import type { ItemId } from '../systems/InventorySystem.ts';
+import type { BagSlot, ItemId } from '../systems/InventorySystem.ts';
 import { CraftingSystem, PHASE1_RECIPES } from '../systems/CraftingSystem.ts';
 import type { CraftingRecipe } from '../systems/CraftingSystem.ts';
 import { StorybookHUD } from '../ui/StorybookHUD.ts';
@@ -9,7 +9,8 @@ import { FogOfWar } from '../systems/FogOfWar.ts';
 import { CollageMap } from '../ui/CollageMap.ts';
 import { NotebookModal } from '../ui/NotebookModal.ts';
 import { TimeSystem } from '../systems/TimeSystem.ts';
-import { WORLD_W, WORLD_H, CELL_W, CELL_H, LANDMARKS, POINTS, WorldBackground, isWalkable, generateZoneSpawns } from '../world/WorldLayout.ts';
+import { WORLD_W, WORLD_H, CELL_W, CELL_H, LANDMARKS, POINTS, WorldBackground, isWalkable, pointInBlocker, generateZoneSpawns } from '../world/WorldLayout.ts';
+import type { Blocker } from '../world/WorldLayout.ts';
 
 interface WorldProp {
   id: string;
@@ -64,6 +65,68 @@ const CLAUD_LINES = [
   "Claud: \"Fog rolls thick past the meadows. Fly Maple Leaf up high and you'll spot landmarks from much further off.\"",
   "Claud: \"Come back when you're ready to build proper shelter — I still remember a trick or two for making useful things.\""
 ];
+
+const TENT_BOUNDS = { minX: 430, maxX: 850, minY: 350, maxY: 540 } as const;
+
+const TENT_SLEEPING_BAG = {
+  x: 525,
+  y: 425,
+  // Covers the full visual sleeping bag footprint up to the back/left tent walls so Acorn cannot walk through or under it
+  blocker: { kind: 'rect' as const, x: 420, y: 320, w: 196, h: 124 }
+};
+
+const TENT_STORAGE_BOX = {
+  x: 755,
+  y: 420,
+  // Covers the full storage basket footprint up to the back/right tent walls so Acorn cannot walk through or under it
+  blocker: { kind: 'rect' as const, x: 678, y: 320, w: 182, h: 118 }
+};
+
+/** Normalized (u, v) polygon tracing the braided front rim and exterior front wall of storage_box.png. */
+const STORAGE_BOX_FRONT_RIM: readonly [number, number][] = [
+  [0.000, 0.247],
+  [0.045, 0.275],
+  [0.102, 0.328],
+  [0.170, 0.376],
+  [0.249, 0.410],
+  [0.351, 0.441],
+  [0.501, 0.456],
+  [0.651, 0.441],
+  [0.753, 0.410],
+  [0.832, 0.376],
+  [0.900, 0.328],
+  [0.957, 0.268],
+  [1.000, 0.240],
+  [1.000, 1.000],
+  [0.000, 1.000]
+];
+
+/** Per-count normalized positions (u, v, sizeFractionOfHeight, rotationRad) for 1–5 stored stacks inside the basket. */
+const STORAGE_BOX_ITEM_LAYOUTS: Record<number, readonly [number, number, number, number][]> = {
+  1: [[0.50, 0.30, 0.50, -0.05]],
+  2: [
+    [0.36, 0.31, 0.47, -0.12],
+    [0.64, 0.31, 0.47, 0.12]
+  ],
+  3: [
+    [0.50, 0.24, 0.45, 0.02],
+    [0.34, 0.33, 0.46, -0.12],
+    [0.66, 0.33, 0.46, 0.12]
+  ],
+  4: [
+    [0.37, 0.23, 0.43, -0.10],
+    [0.63, 0.23, 0.43, 0.10],
+    [0.33, 0.35, 0.45, -0.06],
+    [0.67, 0.35, 0.45, 0.08]
+  ],
+  5: [
+    [0.30, 0.25, 0.41, -0.14],
+    [0.50, 0.21, 0.43, 0.02],
+    [0.70, 0.25, 0.41, 0.14],
+    [0.38, 0.35, 0.44, -0.08],
+    [0.62, 0.35, 0.44, 0.09]
+  ]
+};
 
 export class ClearingScene implements Scene {
   public readonly key = 'ClearingScene';
@@ -617,8 +680,18 @@ export class ClearingScene implements Scene {
       const nextY = this.player.y + dy * baseSpeed * dt;
 
       if (this.interior === 'tent') {
-        this.player.x = Math.max(430, Math.min(850, nextX));
-        this.player.y = Math.max(350, Math.min(540, nextY));
+        const clampedX = Math.max(TENT_BOUNDS.minX, Math.min(TENT_BOUNDS.maxX, nextX));
+        const clampedY = Math.max(TENT_BOUNDS.minY, Math.min(TENT_BOUNDS.maxY, nextY));
+        if (this.isTentWalkable(clampedX, clampedY)) {
+          this.player.x = clampedX;
+          this.player.y = clampedY;
+        } else if (this.isTentWalkable(clampedX, this.player.y)) {
+          this.player.x = clampedX;
+        } else if (this.isTentWalkable(this.player.x, clampedY)) {
+          this.player.y = clampedY;
+        } else if (!this.isTentWalkable(this.player.x, this.player.y)) {
+          this.nudgeOutOfTentBlockers();
+        }
       } else if (this.interior === 'boot') {
         this.player.x = Math.max(310, Math.min(970, nextX));
         this.player.y = Math.max(330, Math.min(590, nextY));
@@ -651,6 +724,51 @@ export class ClearingScene implements Scene {
         }
       }
     }
+  }
+
+  private getTentBlockers(): Blocker[] {
+    const blockers: Blocker[] = [];
+    if (this.sleepingBagPlaced) blockers.push(TENT_SLEEPING_BAG.blocker);
+    if (this.storageBoxPlaced) blockers.push(TENT_STORAGE_BOX.blocker);
+    return blockers;
+  }
+
+  private isTentWalkable(x: number, y: number): boolean {
+    if (x < TENT_BOUNDS.minX || x > TENT_BOUNDS.maxX || y < TENT_BOUNDS.minY || y > TENT_BOUNDS.maxY) {
+      return false;
+    }
+    for (const b of this.getTentBlockers()) {
+      if (pointInBlocker(x, y, b)) return false;
+    }
+    return true;
+  }
+
+  /** Moves Acorn to the nearest clear floor tile if a newly placed tent item overlaps Acorn's feet. */
+  private nudgeOutOfTentBlockers(): void {
+    if (this.isTentWalkable(this.player.x, this.player.y)) return;
+
+    const candidates: { x: number; y: number }[] = [
+      { x: this.player.x, y: TENT_SLEEPING_BAG.blocker.y + TENT_SLEEPING_BAG.blocker.h + 4 },
+      { x: this.player.x, y: TENT_STORAGE_BOX.blocker.y + TENT_STORAGE_BOX.blocker.h + 4 },
+      { x: TENT_SLEEPING_BAG.blocker.x + TENT_SLEEPING_BAG.blocker.w + 4, y: this.player.y },
+      { x: TENT_STORAGE_BOX.blocker.x - 4, y: this.player.y },
+      { x: 640, y: 455 }
+    ];
+
+    let best: { x: number; y: number } = { x: 640, y: 455 };
+    let bestDist = Infinity;
+    for (const c of candidates) {
+      const cx = Math.max(TENT_BOUNDS.minX, Math.min(TENT_BOUNDS.maxX, c.x));
+      const cy = Math.max(TENT_BOUNDS.minY, Math.min(TENT_BOUNDS.maxY, c.y));
+      if (!this.isTentWalkable(cx, cy)) continue;
+      const d = Math.hypot(cx - this.player.x, cy - this.player.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { x: cx, y: cy };
+      }
+    }
+    this.player.x = best.x;
+    this.player.y = best.y;
   }
 
   private spawnLeafDust(x: number, y: number): void {
@@ -828,13 +946,24 @@ export class ClearingScene implements Scene {
 
     // 3. Talk / inspect nearby points of interest
     const spot = this.findNearestHotspot();
-    if (spot) spot.onInteract();
+    if (spot) {
+      spot.onInteract();
+      return;
+    }
+
+    if (activeSlot && (activeSlot.id === 'storage_box' || activeSlot.id === 'sleeping_bag')) {
+      this.tryPlaceItem(activeSlot.id);
+    }
   }
 
   private handleTentInteriorInteract(): void {
     const activeSlot = this.inventory.getActiveSlot();
-    if (activeSlot && (activeSlot.id === 'sleeping_bag' || activeSlot.id === 'storage_box')) {
-      this.tryPlaceItem(activeSlot.id);
+    if (activeSlot && activeSlot.id === 'sleeping_bag' && !this.sleepingBagPlaced) {
+      this.tryPlaceItem('sleeping_bag');
+      return;
+    }
+    if (activeSlot && activeSlot.id === 'storage_box' && !this.storageBoxPlaced) {
+      this.tryPlaceItem('storage_box');
       return;
     }
 
@@ -844,15 +973,30 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    // Near placed Sleeping Bag (525, 425)
-    if (this.sleepingBagPlaced && Math.hypot(this.player.x - 525, this.player.y - 425) < 110) {
+    // Near placed Sleeping Bag
+    if (this.sleepingBagPlaced && Math.hypot(this.player.x - TENT_SLEEPING_BAG.x, this.player.y - TENT_SLEEPING_BAG.y) < 115) {
       this.sleepInBag();
       return;
     }
 
-    // Near placed Storage Box (755, 420)
-    if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) {
+    // Near placed Storage Box
+    if (this.storageBoxPlaced && Math.hypot(this.player.x - TENT_STORAGE_BOX.x, this.player.y - TENT_STORAGE_BOX.y) < 115) {
       this.hud.activeStorage = this.storageInventory;
+      return;
+    }
+
+    // Place unplaced tent items even when they are in satchel slots 6–10 (off the 5-slot hotbar)
+    if (!this.storageBoxPlaced && this.inventory.count('storage_box') > 0) {
+      this.tryPlaceItem('storage_box');
+      return;
+    }
+    if (!this.sleepingBagPlaced && this.inventory.count('sleeping_bag') > 0) {
+      this.tryPlaceItem('sleeping_bag');
+      return;
+    }
+
+    if (activeSlot && (activeSlot.id === 'sleeping_bag' || activeSlot.id === 'storage_box')) {
+      this.tryPlaceItem(activeSlot.id);
       return;
     }
 
@@ -946,6 +1090,42 @@ export class ClearingScene implements Scene {
   }
 
   private craftRecipe(recipe: CraftingRecipe): void {
+    if (!this.crafting.canCraft(recipe)) {
+      this.showToast(`Missing materials for ${recipe.name}!`);
+      return;
+    }
+
+    if (!this.crafting.hasSpaceForCraft(recipe)) {
+      // If crafting a Storage Box or Sleeping Bag inside the tent with a full 10-slot bag,
+      // place it straight into the tent so the player is never soft-locked out of storage.
+      if (this.interior === 'tent' && recipe.outputId === 'storage_box' && !this.storageBoxPlaced) {
+        if (this.crafting.consumeIngredients(recipe)) {
+          this.storageBoxPlaced = true;
+          this.nudgeOutOfTentBlockers();
+          this.hud.bagOpen = false;
+          this.app.audio.playCraftSuccess();
+          this.showToast('Crafted & placed your 5-slot Storage Box inside the tent! Press [E] near it to store items.', 5.0);
+        }
+        return;
+      }
+      if (this.interior === 'tent' && recipe.outputId === 'sleeping_bag' && !this.sleepingBagPlaced) {
+        if (this.crafting.consumeIngredients(recipe)) {
+          this.sleepingBagPlaced = true;
+          this.nudgeOutOfTentBlockers();
+          this.hud.bagOpen = false;
+          this.app.audio.playCraftSuccess();
+          this.showToast('Crafted & unrolled your Sleeping Bag inside the tent! Press [E] near it to sleep.', 5.0);
+        }
+        return;
+      }
+
+      const hint = recipe.outputId === 'storage_box' || recipe.outputId === 'sleeping_bag'
+        ? 'Your 10-slot satchel is full! Step inside your Tent to craft & place it, or free a slot first.'
+        : 'Your 10-slot satchel is full! Eat food or store items in your Storage Box to free a slot.';
+      this.showToast(hint, 4.5);
+      return;
+    }
+
     if (this.crafting.craft(recipe)) {
       this.app.audio.playCraftSuccess();
       if (recipe.outputId === 'tent_kit') {
@@ -953,12 +1133,15 @@ export class ClearingScene implements Scene {
         this.showToast('Crafted Leaf-and-Stick Tent! Stand in the clearing & press [E] to pitch it.', 4.5);
       } else if (recipe.outputId === 'sleeping_bag' || recipe.outputId === 'storage_box') {
         this.hud.bagOpen = false;
-        this.showToast(`Crafted ${recipe.name}! Enter your Tent [E] and press [E] to place it inside.`, 4.5);
+        this.showToast(
+          this.interior === 'tent'
+            ? `Crafted ${recipe.name}! Press [E] to place it inside your tent.`
+            : `Crafted ${recipe.name}! Enter your Tent [E] and press [E] to place it inside.`,
+          4.5
+        );
       } else {
         this.showToast(`Crafted ${recipe.name}!`, 3.2);
       }
-    } else {
-      this.showToast(`Missing materials for ${recipe.name}!`);
     }
   }
 
@@ -1010,6 +1193,7 @@ export class ClearingScene implements Scene {
       }
       if (!this.inventory.remove('sleeping_bag', 1)) return;
       this.sleepingBagPlaced = true;
+      this.nudgeOutOfTentBlockers();
       this.app.audio.playCraftSuccess();
       this.showToast('Unrolled your Sleeping Bag! Press [E] near it anytime to sleep until morning.', 4.5);
     } else if (id === 'storage_box') {
@@ -1019,6 +1203,7 @@ export class ClearingScene implements Scene {
       }
       if (!this.inventory.remove('storage_box', 1)) return;
       this.storageBoxPlaced = true;
+      this.nudgeOutOfTentBlockers();
       this.app.audio.playCraftSuccess();
       this.showToast('Placed your 5-slot Storage Box! Press [E] near it to store items.', 4.5);
     }
@@ -1043,11 +1228,13 @@ export class ClearingScene implements Scene {
   private computeContextPrompt(): string {
     if (this.interior === 'tent') {
       const activeSlot = this.inventory.getActiveSlot();
-      if (activeSlot && activeSlot.id === 'sleeping_bag') return 'Press [E] to unroll Sleeping Bag inside your tent';
-      if (activeSlot && activeSlot.id === 'storage_box') return 'Press [E] to place Storage Box inside your tent';
+      if (activeSlot && activeSlot.id === 'sleeping_bag' && !this.sleepingBagPlaced) return 'Press [E] to unroll Sleeping Bag inside your tent';
+      if (activeSlot && activeSlot.id === 'storage_box' && !this.storageBoxPlaced) return 'Press [E] to place Storage Box inside your tent';
       if (Math.hypot(this.player.x - 640, this.player.y - 540) < 70) return 'Press [E] or [Esc] to step outside';
-      if (this.sleepingBagPlaced && Math.hypot(this.player.x - 525, this.player.y - 425) < 110) return 'Press [E] to sleep in your Sleeping Bag until morning';
-      if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) return 'Press [E] to open Storage Box (5 slots)';
+      if (this.sleepingBagPlaced && Math.hypot(this.player.x - TENT_SLEEPING_BAG.x, this.player.y - TENT_SLEEPING_BAG.y) < 115) return 'Press [E] to sleep in your Sleeping Bag until morning';
+      if (this.storageBoxPlaced && Math.hypot(this.player.x - TENT_STORAGE_BOX.x, this.player.y - TENT_STORAGE_BOX.y) < 115) return 'Press [E] to open Storage Box (5 slots)';
+      if (!this.storageBoxPlaced && this.inventory.count('storage_box') > 0) return 'Press [E] to place Storage Box inside your tent';
+      if (!this.sleepingBagPlaced && this.inventory.count('sleeping_bag') > 0) return 'Press [E] to unroll Sleeping Bag inside your tent';
       return 'Inside Leaf-and-Stick Tent  •  Walk to the flap [E] to exit';
     }
     if (this.interior === 'boot') {
@@ -1284,35 +1471,25 @@ export class ClearingScene implements Scene {
         const bagTex = this.app.getTexture('sleeping_bag');
         if (bagTex) {
           drawList.push({
-            ySort: 425,
+            ySort: TENT_SLEEPING_BAG.y,
             draw: () => {
               const dh = 108;
               const dw = (bagTex.width / bagTex.height) * dh;
               ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
               ctx.beginPath();
-              ctx.ellipse(525, 422, 62, 19, 0, 0, Math.PI * 2);
+              ctx.ellipse(TENT_SLEEPING_BAG.x, TENT_SLEEPING_BAG.y - 3, 62, 19, 0, 0, Math.PI * 2);
               ctx.fill();
-              ctx.drawImage(bagTex, 525 - dw / 2, 425 - dh + 12, dw, dh);
+              ctx.drawImage(bagTex, TENT_SLEEPING_BAG.x - dw / 2, TENT_SLEEPING_BAG.y - dh + 12, dw, dh);
             }
           });
         }
       }
       if (this.storageBoxPlaced) {
         const boxTex = this.app.getTexture('storage_box');
-        if (boxTex) {
-          drawList.push({
-            ySort: 420,
-            draw: () => {
-              const dh = 92;
-              const dw = (boxTex.width / boxTex.height) * dh;
-              ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
-              ctx.beginPath();
-              ctx.ellipse(755, 417, 50, 15, 0, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.drawImage(boxTex, 755 - dw / 2, 420 - dh + 8, dw, dh);
-            }
-          });
-        }
+        drawList.push({
+          ySort: TENT_STORAGE_BOX.y,
+          draw: () => this.renderStorageBoxInTent(ctx, boxTex)
+        });
       }
     } else if (this.interior === 'boot') {
       const claudTex = this.app.getTexture('npc_claud');
@@ -1353,13 +1530,109 @@ export class ClearingScene implements Scene {
     if (Math.hypot(this.player.x - 640, this.player.y - exitY) < exitR) {
       this.renderInteractBadge(ctx, 640, exitY - 22, '[E] Exit');
     } else if (this.interior === 'tent') {
-      if (this.sleepingBagPlaced && Math.hypot(this.player.x - 525, this.player.y - 425) < 110) {
-        this.renderInteractBadge(ctx, 525, 320, '[E] Sleep');
-      } else if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) {
-        this.renderInteractBadge(ctx, 755, 320, '[E] Open Box');
+      if (this.sleepingBagPlaced && Math.hypot(this.player.x - TENT_SLEEPING_BAG.x, this.player.y - TENT_SLEEPING_BAG.y) < 115) {
+        this.renderInteractBadge(ctx, TENT_SLEEPING_BAG.x, 320, '[E] Sleep');
+      } else if (this.storageBoxPlaced && Math.hypot(this.player.x - TENT_STORAGE_BOX.x, this.player.y - TENT_STORAGE_BOX.y) < 115) {
+        this.renderInteractBadge(ctx, TENT_STORAGE_BOX.x, 320, '[E] Open Box');
       }
     } else if (this.interior === 'boot' && Math.hypot(this.player.x - 540, this.player.y - 440) < 155) {
       this.renderInteractBadge(ctx, 540, 290, '[E] Talk');
+    }
+  }
+
+  /**
+   * Renders the tent's woven Storage Box with any stored items peeking out from inside,
+   * layered behind the basket's braided front rim so items sit naturally inside the opening.
+   */
+  private renderStorageBoxInTent(ctx: CanvasRenderingContext2D, boxTex?: HTMLImageElement): void {
+    const cx = TENT_STORAGE_BOX.x;
+    const cy = TENT_STORAGE_BOX.y;
+    const dh = 92;
+    const dw = boxTex && boxTex.height > 0 ? (boxTex.width / boxTex.height) * dh : 114;
+    const bx = cx - dw / 2;
+    const by = cy - dh + 8;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 3, 50, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 1. Back rim, hollow interior wall, and base of basket
+    if (boxTex) {
+      ctx.drawImage(boxTex, bx, by, dw, dh);
+    } else {
+      ctx.save();
+      ctx.fillStyle = '#6f4b23';
+      ctx.strokeStyle = '#2b1a0e';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, by + dh * 0.28, dw * 0.45, dh * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Stored items tucked inside the basket opening
+    const stored = this.storageInventory.slots.filter((s): s is BagSlot => s !== null);
+    if (stored.length > 0) {
+      const layout = STORAGE_BOX_ITEM_LAYOUTS[Math.min(5, stored.length)] || STORAGE_BOX_ITEM_LAYOUTS[5];
+
+      ctx.save();
+      // Keep items within the inner basket width while letting tall items peek slightly over the back rim
+      ctx.beginPath();
+      ctx.rect(bx + dw * 0.08, by - dh * 0.25, dw * 0.84, dh * 0.81);
+      ctx.clip();
+
+      ctx.shadowColor = 'rgba(22, 12, 4, 0.45)';
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetY = 2;
+
+      for (let i = 0; i < Math.min(stored.length, layout.length); i++) {
+        const slot = stored[i];
+        const itemTex = this.app.getTexture(ITEMS[slot.id].textureKey);
+        if (!itemTex) continue;
+
+        const [u, v, sizeFrac, rot] = layout[i];
+        const maxDim = dh * sizeFrac;
+        const scale = Math.min(maxDim / itemTex.width, maxDim / itemTex.height);
+        const iw = itemTex.width * scale;
+        const ih = itemTex.height * scale;
+
+        ctx.save();
+        ctx.translate(bx + dw * u, by + dh * v);
+        ctx.rotate(rot);
+        ctx.drawImage(itemTex, -iw / 2, -ih / 2, iw, ih);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 3. Re-draw the braided front rim and exterior front wall over the lower portion of the items
+    if (boxTex && stored.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      STORAGE_BOX_FRONT_RIM.forEach(([u, v], idx) => {
+        const px = bx + dw * u;
+        const py = by + dh * v;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.clip();
+      ctx.drawImage(boxTex, bx, by, dw, dh);
+      ctx.restore();
+    } else if (!boxTex) {
+      ctx.save();
+      ctx.fillStyle = '#b98b4a';
+      ctx.strokeStyle = '#2b1a0e';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, by + dh * 0.62, dw * 0.44, dh * 0.34, 0, 0, Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     }
   }
 

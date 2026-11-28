@@ -1,4 +1,4 @@
-import { InventorySystem } from './InventorySystem.ts';
+import { InventorySystem, ITEMS } from './InventorySystem.ts';
 import type { ItemId } from './InventorySystem.ts';
 
 export interface CraftingRecipe {
@@ -78,8 +78,59 @@ export class CraftingSystem {
     return recipe.ingredients.every((ing) => this.inventory.count(ing.id) >= ing.required);
   }
 
-  public craft(recipe: CraftingRecipe): boolean {
+  /**
+   * Verifies that the crafted output will fit in the satchel once ingredients
+   * are consumed, preventing items from vanishing when all 10 slots are full.
+   */
+  public hasSpaceForCraft(recipe: CraftingRecipe): boolean {
+    const sim = this.inventory.slots.map((s) => (s ? { ...s } : null));
+
+    for (const ing of recipe.ingredients) {
+      let remaining = ing.required;
+      for (let i = sim.length - 1; i >= 0; i--) {
+        const slot = sim[i];
+        if (slot && slot.id === ing.id) {
+          if (slot.count > remaining) {
+            slot.count -= remaining;
+            remaining = 0;
+            break;
+          } else {
+            remaining -= slot.count;
+            sim[i] = null;
+            if (remaining <= 0) break;
+          }
+        }
+      }
+      if (remaining > 0) return false;
+    }
+
+    const outDef = ITEMS[recipe.outputId];
+    let outRemaining = recipe.outputCount;
+    for (const slot of sim) {
+      if (slot && slot.id === recipe.outputId && slot.count < outDef.maxStack) {
+        outRemaining -= Math.min(outDef.maxStack - slot.count, outRemaining);
+        if (outRemaining <= 0) return true;
+      }
+    }
+    for (const slot of sim) {
+      if (!slot) {
+        outRemaining -= Math.min(outDef.maxStack, outRemaining);
+        if (outRemaining <= 0) return true;
+      }
+    }
+    return outRemaining <= 0;
+  }
+
+  public consumeIngredients(recipe: CraftingRecipe): boolean {
     if (!this.canCraft(recipe)) return false;
+    for (const ing of recipe.ingredients) {
+      this.inventory.remove(ing.id, ing.required);
+    }
+    return true;
+  }
+
+  public craft(recipe: CraftingRecipe): boolean {
+    if (!this.canCraft(recipe) || !this.hasSpaceForCraft(recipe)) return false;
 
     for (const ing of recipe.ingredients) {
       this.inventory.remove(ing.id, ing.required);

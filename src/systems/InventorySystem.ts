@@ -152,7 +152,8 @@ export class InventorySystem {
     }
   }
 
-  public add(id: ItemId, amount: number = 1): boolean {
+  /** Adds up to `amount` items and returns the actual count added. */
+  public addUpTo(id: ItemId, amount: number = 1): number {
     const def = ITEMS[id];
     let remaining = amount;
 
@@ -164,7 +165,7 @@ export class InventorySystem {
         const delta = Math.min(space, remaining);
         slot.count += delta;
         remaining -= delta;
-        if (remaining <= 0) return true;
+        if (remaining <= 0) return amount;
       }
     }
 
@@ -174,11 +175,15 @@ export class InventorySystem {
         const delta = Math.min(def.maxStack, remaining);
         this.slots[i] = { id, count: delta };
         remaining -= delta;
-        if (remaining <= 0) return true;
+        if (remaining <= 0) return amount;
       }
     }
 
-    return remaining === 0;
+    return amount - remaining;
+  }
+
+  public add(id: ItemId, amount: number = 1): boolean {
+    return this.addUpTo(id, amount) === amount;
   }
 
   public remove(id: ItemId, amount: number = 1): boolean {

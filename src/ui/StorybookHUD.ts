@@ -174,8 +174,13 @@ export class StorybookHUD {
       const rx = sx0 + i * (cell + gap);
       if (px >= rx && px <= rx + cell && py >= sy0 && py <= sy0 + cell) {
         const slot = box.slots[i];
-        if (slot && this.inventory.add(slot.id, slot.count)) {
-          box.slots[i] = null;
+        if (slot) {
+          const moved = this.inventory.addUpTo(slot.id, slot.count);
+          if (moved > 0) {
+            slot.count -= moved;
+            if (slot.count <= 0) box.slots[i] = null;
+            this.app.audio.playLeafStep();
+          }
         }
         return true;
       }
@@ -191,8 +196,13 @@ export class StorybookHUD {
       const ry = by0 + row * (cell + gap);
       if (px >= rx && px <= rx + cell && py >= ry && py <= ry + cell) {
         const slot = this.inventory.slots[i];
-        if (slot && box.add(slot.id, slot.count)) {
-          this.inventory.slots[i] = null;
+        if (slot) {
+          const moved = box.addUpTo(slot.id, slot.count);
+          if (moved > 0) {
+            slot.count -= moved;
+            if (slot.count <= 0) this.inventory.slots[i] = null;
+            this.app.audio.playLeafStep();
+          }
         }
         return true;
       }
@@ -248,10 +258,9 @@ export class StorybookHUD {
     // 4. Bottom 5-Slot Parchment Hotbar + Bag & Notebook Buttons
     this.renderHotbar(ctx);
 
-    // 5. Contextual Interaction / Toast Prompt above hotbar
-    const activeMsg = state.toastMessage || state.contextPrompt;
-    if (activeMsg && !this.bagOpen && !this.activeStorage) {
-      this.renderPromptBanner(ctx, activeMsg, !!state.toastMessage);
+    // 5. Contextual Interaction Prompt above hotbar (when no modal is open)
+    if (!this.bagOpen && !this.activeStorage && !state.toastMessage && state.contextPrompt) {
+      this.renderPromptBanner(ctx, state.contextPrompt, false);
     }
 
     // 6. Controls whisper strip bottom-left
@@ -267,6 +276,11 @@ export class StorybookHUD {
     // 8. 5-Slot Storage Box Modal
     if (this.activeStorage) {
       this.renderStorageModal(ctx);
+    }
+
+    // 9. Toast notification (always visible above modal scrim, below modal box)
+    if (state.toastMessage) {
+      this.renderPromptBanner(ctx, state.toastMessage, true);
     }
   }
 
@@ -681,7 +695,7 @@ export class StorybookHUD {
         ctx.fillStyle = '#2b1a0e';
         ctx.font = '700 12px "Lora", Georgia, serif';
         ctx.textAlign = 'right';
-        ctx.fillText(`${slot.count}/30`, rx + cell - 5, ry + cell - 5);
+        ctx.fillText(`${slot.count}/${ITEMS[slot.id].maxStack}`, rx + cell - 5, ry + cell - 5);
       }
     }
 

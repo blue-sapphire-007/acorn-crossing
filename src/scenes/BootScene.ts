@@ -19,18 +19,25 @@ export class BootScene implements Scene {
     this.done = false;
 
     ASSET_MANIFEST.forEach((asset) => {
-      const img = new Image();
-      img.onload = () => {
-        this.app.textures.set(asset.key, img);
-        this.loadedCount++;
-        this.checkComplete();
+      const loadAsset = (attempt: number) => {
+        const img = new Image();
+        img.onload = () => {
+          this.app.textures.set(asset.key, img);
+          this.loadedCount++;
+          this.checkComplete();
+        };
+        img.onerror = () => {
+          if (attempt < 1) {
+            setTimeout(() => loadAsset(attempt + 1), 350);
+            return;
+          }
+          this.failedKeys.push(asset.key);
+          this.loadedCount++;
+          this.checkComplete();
+        };
+        img.src = attempt === 0 ? asset.url : `${asset.url}?retry=${attempt}`;
       };
-      img.onerror = () => {
-        this.failedKeys.push(asset.key);
-        this.loadedCount++;
-        this.checkComplete();
-      };
-      img.src = asset.url;
+      loadAsset(0);
     });
   }
 
