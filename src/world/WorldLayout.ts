@@ -66,8 +66,8 @@ export type Blocker =
 
 /** Solid scenery the acorn cannot walk through (ignored while flying). */
 export const BLOCKERS: Blocker[] = [
-  // Giant oak trunk in the upper-right of the home clearing
-  { kind: 'rect', x: HOME.x + 1130, y: HOME.y + 120, w: 630, h: 395 },
+  // Giant oak solid trunk in the upper-right of the home clearing (leaves the trunk base approachable)
+  { kind: 'rect', x: HOME.x + 1230, y: HOME.y + 0, w: 460, h: 262 },
   // Pinecone Lake water
   { kind: 'ellipse', cx: LAKE.x + 720, cy: LAKE.y + 430, rx: 470, ry: 215 },
   // Claud's rubber boot
@@ -99,7 +99,7 @@ export const POINTS = {
   playerStart: { x: HOME.x + 780, y: HOME.y + 585 },
   sparrowStart: { x: HOME.x + 885, y: HOME.y + 580 },
   claudClearingVisit: { x: HOME.x + 1085, y: HOME.y + 560 },
-  oakTreeBase: { x: HOME.x + 1350, y: HOME.y + 528 },
+  oakTreeBase: { x: HOME.x + 1445, y: HOME.y + 276 },
   mailboxSpot: { x: HOME.x + 655, y: HOME.y + 605 },
   claud: { x: BOOT.x + 1235, y: BOOT.y + 610 },
   bootDoor: { x: BOOT.x + 1110, y: BOOT.y + 560 },

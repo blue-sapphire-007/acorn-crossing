@@ -95,6 +95,7 @@ export class StorybookHUD {
   public bagOpen: boolean = false;
   public shopOpen: boolean = false;
   public selectedBagSlot: number = 0;
+  public confirmDestroySlot: number | null = null;
   public selectedRecipeIndex: number = 0;
   public craftingTab: 1 | 2 = 1;
   public activeStorage: InventorySystem | null = null;
@@ -109,6 +110,7 @@ export class StorybookHUD {
   private notebookBtnRect = { x: 1074, y: 644, w: 102, h: 58 };
   private craftBtnRect = { x: 742, y: 492, w: 232, h: 38 };
   private useItemBtnRect = { x: 310, y: 486, w: 196, h: 40 };
+  private destroyItemBtnRect = { x: 516, y: 486, w: 170, h: 40 };
   private closeBagBtnRect = { x: 960, y: 122, w: 32, h: 32 };
   private ch1TabRect = { x: 740, y: 126, w: 100, h: 28 };
   private ch2TabRect = { x: 846, y: 126, w: 104, h: 28 };
@@ -140,6 +142,7 @@ export class StorybookHUD {
       onOpenNotebook: () => void;
       onShopBuy?: (offer: ShopOffer) => void;
       onShopSell?: (slotIndex: number) => void;
+      onDestroySlot?: (slotIndex: number) => void;
     }
   ): boolean {
     if (this.shopOpen) {
@@ -152,10 +155,12 @@ export class StorybookHUD {
     // Check Bag & Notebook toggle buttons next to hotbar
     if (this.inRect(px, py, this.bagBtnRect)) {
       this.bagOpen = !this.bagOpen;
+      this.confirmDestroySlot = null;
       return true;
     }
     if (this.inRect(px, py, this.notebookBtnRect)) {
       this.bagOpen = false;
+      this.confirmDestroySlot = null;
       callbacks.onOpenNotebook();
       return true;
     }
@@ -165,6 +170,7 @@ export class StorybookHUD {
       if (this.inRect(px, py, this.hotbarSlotRects[i])) {
         this.inventory.activeHotbarIndex = i;
         this.selectedBagSlot = i;
+        this.confirmDestroySlot = null;
         return true;
       }
     }
@@ -174,6 +180,7 @@ export class StorybookHUD {
     // Close button inside Bag modal
     if (this.inRect(px, py, this.closeBagBtnRect)) {
       this.bagOpen = false;
+      this.confirmDestroySlot = null;
       return true;
     }
 
@@ -207,14 +214,30 @@ export class StorybookHUD {
             this.inventory.swap(this.selectedBagSlot, i);
           }
           this.selectedBagSlot = i;
+          this.confirmDestroySlot = null;
           if (i < 5) this.inventory.activeHotbarIndex = i;
         }
         return true;
       }
     }
 
+    // Destroy selected satchel item button (two-click confirm so players never lose items by mistake)
+    if (this.inRect(px, py, this.destroyItemBtnRect)) {
+      const slot = this.inventory.slots[this.selectedBagSlot];
+      if (slot) {
+        if (this.confirmDestroySlot === this.selectedBagSlot) {
+          this.confirmDestroySlot = null;
+          if (callbacks.onDestroySlot) callbacks.onDestroySlot(this.selectedBagSlot);
+        } else {
+          this.confirmDestroySlot = this.selectedBagSlot;
+        }
+      }
+      return true;
+    }
+
     // Use selected item button
     if (this.inRect(px, py, this.useItemBtnRect)) {
+      this.confirmDestroySlot = null;
       const slot = this.inventory.slots[this.selectedBagSlot];
       if (slot) {
         if (
@@ -826,12 +849,12 @@ export class StorybookHUD {
     ctx.textAlign = 'left';
     if (interior !== 'none') {
       ctx.fillText('[WASD] Walk Inside   •   [E] Use / Place / Exit', x + 12, y + 22);
-      ctx.fillText('[Tab] Bag & Craft   •   [N] Notebook   •   [M] Map', x + 12, y + 41);
-      ctx.fillText('[Esc] Step Outside', x + 12, y + 59);
+      ctx.fillText('[Q] Pick Up Placed   •   [X] Destroy Placed', x + 12, y + 41);
+      ctx.fillText('[Tab] Bag & Craft   •   [Esc] Step Outside', x + 12, y + 59);
     } else {
-      ctx.fillText('[WASD] Move   •   [E] Gather / Enter / Talk', x + 12, y + 21);
+      ctx.fillText('[WASD] Move  •  [E] Gather / Talk  •  [Q] Pick Up', x + 12, y + 21);
       ctx.fillText('[C] Summon Maple Leaf   •   [Space] Mount & Fly', x + 12, y + 40);
-      ctx.fillText('[R] Eat/Tea  •  [F] Feed  •  [Tab] Bag  •  [N] Notes  •  [M] Map', x + 12, y + 58);
+      ctx.fillText('[R] Eat  •  [F] Feed  •  [X] Destroy  •  [Tab] Bag  •  [N] Notes', x + 12, y + 58);
     }
     ctx.restore();
   }
@@ -966,14 +989,30 @@ export class StorybookHUD {
                   : sel.id === 'berry_stew' ? 'Eat Berry Stew (+60)'
                     : sel.id === 'seed' ? 'Feed Maple Leaf'
                       : sel.id === 'tent_kit' ? 'Pitch Tent [E]'
-                        : sel.id === 'storage_box' ? 'Place Storage Box'
-                          : sel.id === 'big_box' ? 'Place Big Box'
+                        : sel.id === 'storage_box' ? 'Place Box Here'
+                          : sel.id === 'big_box' ? 'Place Big Box Here'
                             : sel.id === 'campfire' ? 'Light Campfire [E]'
                               : sel.id === 'flimsy_door' ? 'Fit Door on Oak Base'
                                 : sel.id === 'flimsy_shovel' ? 'Dig Oak Trunk [E]'
-                                  : 'Place Sleeping Bag';
+                                  : 'Place Bag Here';
         ctx.fillText(btnTxt, ub.x + ub.w / 2, ub.y + 25);
       }
+
+      // Destroy button (available for any non-empty satchel slot)
+      const db = this.destroyItemBtnRect;
+      const confirming = this.confirmDestroySlot === this.selectedBagSlot;
+      ctx.fillStyle = confirming ? '#b5281c' : '#7d2a22';
+      ctx.strokeStyle = '#2b0e0b';
+      ctx.lineWidth = confirming ? 2.6 : 1.8;
+      ctx.beginPath();
+      ctx.roundRect(db.x, db.y, db.w, db.h, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fdf3e7';
+      ctx.font = '700 13px "Lora", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(confirming ? 'Confirm Destroy?' : 'Destroy Item', db.x + db.w / 2, db.y + 25);
     } else {
       ctx.fillStyle = '#7a5c3c';
       ctx.font = 'italic 13px "Lora", Georgia, serif';

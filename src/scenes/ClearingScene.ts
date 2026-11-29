@@ -32,6 +32,16 @@ interface WorldProp {
   label?: string;
 }
 
+type InteriorFurnitureKind = 'sleeping_bag' | 'storage_box' | 'big_box';
+
+interface PlacedFurniture {
+  id: string;
+  kind: InteriorFurnitureKind;
+  room: 'tent' | 'house';
+  x: number;
+  y: number;
+}
+
 interface Hotspot {
   id: string;
   x: number;
@@ -274,6 +284,8 @@ export class ClearingScene implements Scene {
   private sleepingBagPlaced: boolean = false;
   private storageBoxPlaced: boolean = false;
   private bigBoxPlaced: boolean = false;
+  private placedFurniture: PlacedFurniture[] = [];
+  private pendingDestroy: { key: string; expiresAt: number } | null = null;
   private storageInventory!: InventorySystem;
   private bigStorageInventory!: InventorySystem;
   private coins: number = 30;
@@ -339,6 +351,8 @@ export class ClearingScene implements Scene {
     this.sleepingBagPlaced = false;
     this.storageBoxPlaced = false;
     this.bigBoxPlaced = false;
+    this.placedFurniture = [];
+    this.pendingDestroy = null;
     this.coins = 30;
     this.metClaud = false;
     this.visitedBoot = false;
@@ -1235,7 +1249,8 @@ export class ClearingScene implements Scene {
         onPlaceItem: (id) => this.tryPlaceItem(id),
         onOpenNotebook: () => this.notebook.toggleTab(),
         onShopBuy: (offer) => this.handleShopBuy(offer),
-        onShopSell: (slotIdx) => this.handleShopSell(slotIdx)
+        onShopSell: (slotIdx) => this.handleShopSell(slotIdx),
+        onDestroySlot: (slotIdx) => this.destroySatchelSlot(slotIdx)
       });
     }
 
@@ -1272,6 +1287,12 @@ export class ClearingScene implements Scene {
 
     if (this.app.input.wasPressed('KeyE')) {
       this.handleInteract();
+    }
+    if (this.app.input.wasPressed('KeyQ')) {
+      this.handlePickUpPlaced();
+    }
+    if (this.app.input.wasPressed('KeyX')) {
+      this.handleDestroyPlaced();
     }
 
     // 8-directional WASD movement
@@ -1488,18 +1509,79 @@ export class ClearingScene implements Scene {
     }
   }
 
-  private getTentBlockers(): Blocker[] {
-    const blockers: Blocker[] = [];
-    if (this.interior === 'house') {
-      if (this.sleepingBagPlaced) blockers.push(HOUSE_SLEEPING_BAG.blocker);
-      if (this.storageBoxPlaced) blockers.push(HOUSE_STORAGE_BOX.blocker);
-      if (this.bigBoxPlaced) blockers.push(HOUSE_BIG_BOX.blocker);
-      return blockers;
+  private syncFurnitureFlags(): void {
+    this.sleepingBagPlaced = this.placedFurniture.some((f) => f.kind === 'sleeping_bag');
+    this.storageBoxPlaced = this.placedFurniture.some((f) => f.kind === 'storage_box');
+    this.bigBoxPlaced = this.placedFurniture.some((f) => f.kind === 'big_box');
+  }
+
+  private getFurnitureBlocker(f: PlacedFurniture): Blocker {
+    if (f.kind === 'sleeping_bag') {
+      return { kind: 'rect', x: f.x - 58, y: f.y - 52, w: 116, h: 62 };
     }
-    if (this.sleepingBagPlaced) blockers.push(TENT_SLEEPING_BAG.blocker);
-    if (this.storageBoxPlaced) blockers.push(TENT_STORAGE_BOX.blocker);
-    if (this.bigBoxPlaced) blockers.push(TENT_BIG_BOX.blocker);
-    return blockers;
+    if (f.kind === 'big_box') {
+      return { kind: 'rect', x: f.x - 54, y: f.y - 48, w: 108, h: 58 };
+    }
+    return { kind: 'rect', x: f.x - 44, y: f.y - 44, w: 88, h: 52 };
+  }
+
+  private getRoomFurniture(room: 'tent' | 'house'): PlacedFurniture[] {
+    return this.placedFurniture.filter((f) => f.room === room);
+  }
+
+  private findNearestPlacedFurniture(maxDist: number = 122): PlacedFurniture | null {
+    if (this.interior !== 'tent' && this.interior !== 'house') return null;
+    let best: PlacedFurniture | null = null;
+    let bestD = maxDist;
+    for (const f of this.getRoomFurniture(this.interior)) {
+      const d = Math.hypot(this.player.x - f.x, this.player.y - f.y);
+      if (d < bestD) {
+        bestD = d;
+        best = f;
+      }
+    }
+    return best;
+  }
+
+  private placeInteriorFurnitureAtPlayer(kind: InteriorFurnitureKind): PlacedFurniture | null {
+    if (this.interior !== 'tent' && this.interior !== 'house') return null;
+    const room = this.interior;
+    const bounds = room === 'house' ? HOUSE_BOUNDS : TENT_BOUNDS;
+    const exitPos = room === 'house' ? { x: 755, y: 595 } : { x: 640, y: 540 };
+
+    // Clamp to the shelter floor right where Acorn is standing, keeping clear of walls & the doorway
+    let fx = Math.max(bounds.minX + 44, Math.min(bounds.maxX - 44, this.player.x));
+    let fy = Math.max(bounds.minY + 26, Math.min(bounds.maxY - 36, this.player.y));
+    if (Math.hypot(fx - exitPos.x, fy - exitPos.y) < 76) {
+      fy = Math.max(bounds.minY + 26, exitPos.y - 82);
+    }
+
+    // Avoid overlapping an already-placed piece of furniture in this room
+    const existing = this.getRoomFurniture(room);
+    for (const other of existing) {
+      if (Math.hypot(fx - other.x, fy - other.y) < 92) {
+        this.showToast(`Too close to your ${ITEMS[other.kind].name}! Step to an open spot to place it.`, 3.8);
+        return null;
+      }
+    }
+
+    const item: PlacedFurniture = {
+      id: `${kind}_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      kind,
+      room,
+      x: Math.round(fx),
+      y: Math.round(fy)
+    };
+    this.placedFurniture.push(item);
+    this.syncFurnitureFlags();
+    this.nudgeOutOfTentBlockers();
+    this.spawnLeafDust(item.x, item.y);
+    return item;
+  }
+
+  private getTentBlockers(): Blocker[] {
+    if (this.interior !== 'tent' && this.interior !== 'house') return [];
+    return this.getRoomFurniture(this.interior).map((f) => this.getFurnitureBlocker(f));
   }
 
   private isTentWalkable(x: number, y: number): boolean {
@@ -1513,26 +1595,32 @@ export class ClearingScene implements Scene {
     return true;
   }
 
-  /** Moves Acorn to the nearest clear floor tile if a newly placed interior item overlaps Acorn's feet. */
+  /** Moves Acorn cleanly beside any newly placed furniture so Acorn is never stuck inside its solid footprint. */
   private nudgeOutOfTentBlockers(): void {
+    if (this.interior !== 'tent' && this.interior !== 'house') return;
     if (this.isTentWalkable(this.player.x, this.player.y)) return;
 
     const isHouse = this.interior === 'house';
     const bounds = isHouse ? HOUSE_BOUNDS : TENT_BOUNDS;
-    const bagB = isHouse ? HOUSE_SLEEPING_BAG.blocker : TENT_SLEEPING_BAG.blocker;
-    const boxB = isHouse ? HOUSE_STORAGE_BOX.blocker : TENT_STORAGE_BOX.blocker;
-    const bigB = isHouse ? HOUSE_BIG_BOX.blocker : TENT_BIG_BOX.blocker;
-    const fallback = isHouse ? { x: 660, y: 530 } : { x: 640, y: 465 };
+    const fallback = isHouse ? { x: 660, y: 540 } : { x: 640, y: 505 };
 
-    const candidates: { x: number; y: number }[] = [
-      { x: this.player.x, y: bagB.y + bagB.h + 4 },
-      { x: this.player.x, y: boxB.y + boxB.h + 4 },
-      { x: this.player.x, y: bigB.y + bigB.h + 4 },
-      { x: bagB.x + bagB.w + 4, y: this.player.y },
-      { x: boxB.x - 4, y: this.player.y },
-      { x: bigB.x - 4, y: this.player.y },
-      fallback
-    ];
+    const candidates: { x: number; y: number }[] = [];
+    for (const b of this.getTentBlockers()) {
+      if (b.kind !== 'rect') continue;
+      candidates.push(
+        { x: this.player.x, y: b.y + b.h + 8 },
+        { x: this.player.x, y: b.y - 8 },
+        { x: b.x + b.w + 8, y: this.player.y },
+        { x: b.x - 8, y: this.player.y }
+      );
+    }
+    // Also check a radial ring around Acorn in case furniture sits near a corner
+    for (let r = 42; r <= 120; r += 26) {
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
+        candidates.push({ x: this.player.x + Math.cos(a) * r, y: this.player.y + Math.sin(a) * r });
+      }
+    }
+    candidates.push(fallback);
 
     let best = fallback;
     let bestDist = Infinity;
@@ -1788,24 +1876,18 @@ export class ClearingScene implements Scene {
   }
 
   private handleTentInteriorInteract(): void {
-    const isHouse = this.interior === 'house';
-    const bagPos = isHouse ? HOUSE_SLEEPING_BAG : TENT_SLEEPING_BAG;
-    const boxPos = isHouse ? HOUSE_STORAGE_BOX : TENT_STORAGE_BOX;
-    const bigPos = isHouse ? HOUSE_BIG_BOX : TENT_BIG_BOX;
+    const room = this.interior as 'tent' | 'house';
+    const isHouse = room === 'house';
     const exitPos = isHouse ? { x: 755, y: 595, r: 78 } : { x: 640, y: 540, r: 70 };
+    const roomItems = this.getRoomFurniture(room);
+    const hasKindInRoom = (k: InteriorFurnitureKind) => roomItems.some((f) => f.kind === k);
 
     const activeSlot = this.inventory.getActiveSlot();
-    if (activeSlot && activeSlot.id === 'sleeping_bag' && !this.sleepingBagPlaced) {
-      this.tryPlaceItem('sleeping_bag');
-      return;
-    }
-    if (activeSlot && activeSlot.id === 'storage_box' && !this.storageBoxPlaced) {
-      this.tryPlaceItem('storage_box');
-      return;
-    }
-    if (activeSlot && activeSlot.id === 'big_box' && !this.bigBoxPlaced) {
-      this.tryPlaceItem('big_box');
-      return;
+    if (activeSlot && (activeSlot.id === 'sleeping_bag' || activeSlot.id === 'storage_box' || activeSlot.id === 'big_box')) {
+      if (!hasKindInRoom(activeSlot.id)) {
+        this.tryPlaceItem(activeSlot.id);
+        return;
+      }
     }
 
     // Near exit doorway / flap
@@ -1814,34 +1896,29 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    // Near placed Sleeping Bag
-    if (this.sleepingBagPlaced && Math.hypot(this.player.x - bagPos.x, this.player.y - bagPos.y) < 115) {
-      this.sleepInBag();
-      return;
-    }
-
-    // Near placed 5-slot Storage Box
-    if (this.storageBoxPlaced && Math.hypot(this.player.x - boxPos.x, this.player.y - boxPos.y) < 115) {
-      this.hud.activeStorage = this.storageInventory;
-      return;
-    }
-
-    // Near placed 10-slot Big Box
-    if (this.bigBoxPlaced && Math.hypot(this.player.x - bigPos.x, this.player.y - bigPos.y) < 120) {
-      this.hud.activeStorage = this.bigStorageInventory;
+    // Interact with nearest placed Sleeping Bag, Storage Box, or Big Box
+    const nearFurniture = this.findNearestPlacedFurniture(122);
+    if (nearFurniture) {
+      if (nearFurniture.kind === 'sleeping_bag') {
+        this.sleepInBag();
+      } else if (nearFurniture.kind === 'storage_box') {
+        this.hud.activeStorage = this.storageInventory;
+      } else if (nearFurniture.kind === 'big_box') {
+        this.hud.activeStorage = this.bigStorageInventory;
+      }
       return;
     }
 
     // Place unplaced interior items even when they are in satchel slots 6–10 (off the 5-slot hotbar)
-    if (!this.bigBoxPlaced && this.inventory.count('big_box') > 0) {
+    if (!hasKindInRoom('big_box') && this.inventory.count('big_box') > 0) {
       this.tryPlaceItem('big_box');
       return;
     }
-    if (!this.storageBoxPlaced && this.inventory.count('storage_box') > 0) {
+    if (!hasKindInRoom('storage_box') && this.inventory.count('storage_box') > 0) {
       this.tryPlaceItem('storage_box');
       return;
     }
-    if (!this.sleepingBagPlaced && this.inventory.count('sleeping_bag') > 0) {
+    if (!hasKindInRoom('sleeping_bag') && this.inventory.count('sleeping_bag') > 0) {
       this.tryPlaceItem('sleeping_bag');
       return;
     }
@@ -1851,9 +1928,141 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    if (!this.sleepingBagPlaced) {
-      this.showToast('Craft a Sleeping Bag (1 Rough Blanket + 2 Leaves) and place it here to sleep!', 4.0);
+    if (!hasKindInRoom('sleeping_bag')) {
+      this.showToast('Craft a Sleeping Bag (1 Rough Blanket + 2 Leaves), walk to your chosen spot, and press [E] to place it!', 4.2);
     }
+  }
+
+  /** Picks up a nearby placed item (Sleeping Bag, Storage Box, Big Box indoors; Tent or Campfire outdoors) back into your satchel. */
+  private handlePickUpPlaced(): void {
+    this.pendingDestroy = null;
+    if (this.interior === 'tent' || this.interior === 'house') {
+      const f = this.findNearestPlacedFurniture(128);
+      if (!f) {
+        this.showToast('Walk next to a placed Sleeping Bag or Box and press [Q] to pick it up!', 3.2);
+        return;
+      }
+      if (!this.inventory.add(f.kind, 1)) {
+        this.showToast('Your 10-slot satchel is full! Free a slot before picking this up.', 3.8);
+        return;
+      }
+      this.placedFurniture = this.placedFurniture.filter((item) => item.id !== f.id);
+      this.syncFurnitureFlags();
+      this.spawnLeafDust(f.x, f.y);
+      this.app.audio.playGather();
+      const boxNote = f.kind === 'storage_box' || f.kind === 'big_box' ? ' (stored items stay safely inside!)' : '';
+      this.showToast(`Picked up your ${ITEMS[f.kind].name}${boxNote}! Walk to a new spot & press [E] to place it.`, 4.5);
+      return;
+    }
+
+    if (this.interior !== 'none' || this.sparrow.isFlying) return;
+
+    const near = this.findNearestPlacedOutdoorProp(135);
+    if (!near) {
+      this.showToast('Stand near your placed Tent or Campfire and press [Q] to pick it up!', 3.2);
+      return;
+    }
+    const itemId: ItemId = near.kind === 'tent' ? 'tent_kit' : 'campfire';
+    if (!this.inventory.add(itemId, 1)) {
+      this.showToast('Your 10-slot satchel is full! Free a slot before picking this up.', 3.8);
+      return;
+    }
+    this.props = this.props.filter((p) => p.id !== near.id);
+    if (near.kind === 'tent') {
+      this.tentBuilt = this.props.some((p) => p.kind === 'tent');
+      const remainingTent = this.props.find((p) => p.kind === 'tent');
+      this.tentPos = remainingTent ? { x: remainingTent.x, y: remainingTent.y } : null;
+    } else if (near.kind === 'campfire') {
+      this.campfirePos = null;
+    }
+    this.spawnLeafDust(near.x, near.y);
+    this.app.audio.playGather();
+    this.showToast(`Picked up your ${ITEMS[itemId].name}! Walk anywhere in the clearing & press [E] to place it again.`, 4.2);
+  }
+
+  /** Permanently destroys a nearby placed item (two-press confirmation on [X] to prevent accidents). */
+  private handleDestroyPlaced(): void {
+    if (this.interior === 'tent' || this.interior === 'house') {
+      const f = this.findNearestPlacedFurniture(128);
+      if (!f) {
+        this.showToast('Stand near a placed Sleeping Bag or Box and press [X] to destroy it.', 3.2);
+        return;
+      }
+      const key = `furniture:${f.id}`;
+      if (this.pendingDestroy && this.pendingDestroy.key === key && this.sceneTime <= this.pendingDestroy.expiresAt) {
+        this.pendingDestroy = null;
+        this.placedFurniture = this.placedFurniture.filter((item) => item.id !== f.id);
+        this.syncFurnitureFlags();
+        // If no Storage Box / Big Box remains placed, clear its contents on destroy
+        if (f.kind === 'storage_box' && !this.storageBoxPlaced) {
+          this.storageInventory.slots.fill(null);
+        } else if (f.kind === 'big_box' && !this.bigBoxPlaced) {
+          this.bigStorageInventory.slots.fill(null);
+        }
+        this.spawnLeafDust(f.x, f.y);
+        this.app.audio.playLeafStep();
+        this.showToast(`Permanently destroyed your ${ITEMS[f.kind].name}.`, 3.8);
+      } else {
+        this.pendingDestroy = { key, expiresAt: this.sceneTime + 4.5 };
+        const hasItems =
+          (f.kind === 'storage_box' && this.storageInventory.slots.some((s) => s !== null)) ||
+          (f.kind === 'big_box' && this.bigStorageInventory.slots.some((s) => s !== null));
+        const warn = hasItems ? ' (WARNING: items stored inside will also be lost!)' : '';
+        this.showToast(`Press [X] again within 4s to permanently destroy your ${ITEMS[f.kind].name}${warn}`, 4.5);
+      }
+      return;
+    }
+
+    if (this.interior !== 'none' || this.sparrow.isFlying) return;
+
+    const near = this.findNearestPlacedOutdoorProp(135);
+    if (!near) {
+      this.showToast('Stand near your placed Tent or Campfire and press [X] to destroy it (or use Destroy in [Tab] Bag).', 3.6);
+      return;
+    }
+    const key = `prop:${near.id}`;
+    const label = near.kind === 'tent' ? 'Leaf-and-Stick Tent' : 'Campfire';
+    if (this.pendingDestroy && this.pendingDestroy.key === key && this.sceneTime <= this.pendingDestroy.expiresAt) {
+      this.pendingDestroy = null;
+      this.props = this.props.filter((p) => p.id !== near.id);
+      if (near.kind === 'tent') {
+        this.tentBuilt = this.props.some((p) => p.kind === 'tent');
+        const remainingTent = this.props.find((p) => p.kind === 'tent');
+        this.tentPos = remainingTent ? { x: remainingTent.x, y: remainingTent.y } : null;
+      } else if (near.kind === 'campfire') {
+        this.campfirePos = null;
+      }
+      this.spawnLeafDust(near.x, near.y);
+      this.app.audio.playLeafStep();
+      this.showToast(`Permanently destroyed your ${label}.`, 3.8);
+    } else {
+      this.pendingDestroy = { key, expiresAt: this.sceneTime + 4.5 };
+      this.showToast(`Press [X] again within 4s to permanently destroy your ${label}!`, 4.5);
+    }
+  }
+
+  private findNearestPlacedOutdoorProp(maxDist: number = 135): WorldProp | null {
+    let best: WorldProp | null = null;
+    let bestD = maxDist;
+    for (const p of this.props) {
+      if (p.kind !== 'tent' && p.kind !== 'campfire') continue;
+      const d = Math.hypot(p.x - this.player.x, p.y - this.player.y);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private destroySatchelSlot(slotIndex: number): void {
+    const slot = this.inventory.slots[slotIndex];
+    if (!slot) return;
+    const def = ITEMS[slot.id];
+    const qty = slot.count;
+    this.inventory.slots[slotIndex] = null;
+    this.app.audio.playLeafStep();
+    this.showToast(`Destroyed ${def.name} (×${qty}) from your satchel.`, 3.5);
   }
 
   private handleBootInteriorInteract(): void {
@@ -1881,6 +2090,7 @@ export class ClearingScene implements Scene {
   private enterInterior(which: 'tent' | 'boot' | 'house'): void {
     this.savedOutdoorPos = { x: this.player.x, y: this.player.y };
     this.interior = which;
+    this.pendingDestroy = null;
     if (which === 'boot') {
       this.visitedBoot = true;
       this.metClaud = true;
@@ -1892,20 +2102,24 @@ export class ClearingScene implements Scene {
       this.player.x = 640;
       this.player.y = which === 'tent' ? 455 : 485;
     }
+    if (which === 'tent' || which === 'house') {
+      this.nudgeOutOfTentBlockers();
+    }
     this.player.facingLeft = false;
     this.app.audio.playLeafStep();
     this.showToast(
       which === 'house'
-        ? 'Stepped inside your warm Oak Basic House! Safe and insulated from the winter snow.'
+        ? 'Stepped inside your warm Oak Basic House! Walk anywhere & press [E] to place furniture, [Q] to pick up.'
         : which === 'tent'
-          ? 'Stepped inside your Leaf-and-Stick Tent. Place a Sleeping Bag, Storage Box, or Big Box here!'
+          ? 'Stepped inside your Leaf-and-Stick Tent. Walk anywhere & press [E] to place a Bag or Box, [Q] to pick up.'
           : "Stepped inside Claud's cosy Rubber Boot! Warm embers glow in the thimble stove.",
-      4.2
+      4.5
     );
   }
 
   private exitInterior(): void {
     this.interior = 'none';
+    this.pendingDestroy = null;
     this.player.x = this.savedOutdoorPos.x;
     this.player.y = this.savedOutdoorPos.y;
     this.app.audio.playLeafStep();
@@ -1960,7 +2174,7 @@ export class ClearingScene implements Scene {
 
   private craftRecipe(recipe: CraftingRecipe): void {
     if (recipe.requiresCampfire && !this.isNearCampfire()) {
-      this.showToast('Stand next to your lit Campfire to grill a Mushroom!', 4.0);
+      this.showToast('Stand next to your lit Campfire to cook this recipe!', 4.0);
       return;
     }
 
@@ -1972,41 +2186,27 @@ export class ClearingScene implements Scene {
     if (!this.crafting.hasSpaceForCraft(recipe)) {
       const inShelter = this.interior === 'tent' || this.interior === 'house';
       // If crafting a Storage Box, Big Box, or Sleeping Bag inside a shelter with a full 10-slot bag,
-      // place it straight into the shelter so the player is never soft-locked out of storage.
-      if (inShelter && recipe.outputId === 'storage_box' && !this.storageBoxPlaced) {
-        if (this.crafting.consumeIngredients(recipe)) {
-          this.storageBoxPlaced = true;
-          this.nudgeOutOfTentBlockers();
+      // place it right where Acorn is standing so the player is never soft-locked out of storage.
+      if (
+        inShelter &&
+        (recipe.outputId === 'storage_box' || recipe.outputId === 'big_box' || recipe.outputId === 'sleeping_bag') &&
+        !this.getRoomFurniture(this.interior as 'tent' | 'house').some((f) => f.kind === recipe.outputId)
+      ) {
+        const placed = this.placeInteriorFurnitureAtPlayer(recipe.outputId);
+        if (placed && this.crafting.consumeIngredients(recipe)) {
           this.hud.bagOpen = false;
           this.app.audio.playCraftSuccess();
-          this.showToast('Crafted & placed your 5-slot Storage Box inside! Press [E] near it to store items.', 5.0);
-        }
-        return;
-      }
-      if (inShelter && recipe.outputId === 'big_box' && !this.bigBoxPlaced) {
-        if (this.crafting.consumeIngredients(recipe)) {
-          this.bigBoxPlaced = true;
-          this.nudgeOutOfTentBlockers();
-          this.hud.bagOpen = false;
-          this.app.audio.playCraftSuccess();
-          this.showToast('Crafted & placed your 10-slot Big Box inside! Press [E] near it to store items.', 5.0);
-        }
-        return;
-      }
-      if (inShelter && recipe.outputId === 'sleeping_bag' && !this.sleepingBagPlaced) {
-        if (this.crafting.consumeIngredients(recipe)) {
-          this.sleepingBagPlaced = true;
-          this.nudgeOutOfTentBlockers();
-          this.hud.bagOpen = false;
-          this.app.audio.playCraftSuccess();
-          this.showToast('Crafted & unrolled your Sleeping Bag inside! Press [E] near it to sleep.', 5.0);
+          this.showToast(`Crafted & placed your ${recipe.name} right where you stood! [Q] to pick up or move.`, 5.0);
+        } else if (placed) {
+          this.placedFurniture = this.placedFurniture.filter((f) => f.id !== placed.id);
+          this.syncFurnitureFlags();
         }
         return;
       }
 
       const hint = recipe.outputId === 'storage_box' || recipe.outputId === 'big_box' || recipe.outputId === 'sleeping_bag'
-        ? 'Your 10-slot satchel is full! Step inside your Tent or House to craft & place it, or free a slot first.'
-        : 'Your 10-slot satchel is full! Eat food or store items in your Storage Box to free a slot.';
+        ? 'Your 10-slot satchel is full! Step inside your Tent or House to craft & place it, or free/destroy a slot first.'
+        : 'Your 10-slot satchel is full! Eat food, store items, or Destroy an unwanted slot in [Tab].';
       this.showToast(hint, 4.5);
       return;
     }
@@ -2021,15 +2221,15 @@ export class ClearingScene implements Scene {
         this.showToast('Crafted Campfire! Stand outdoors in your clearing & press [E] to light it.', 4.5);
       } else if (recipe.outputId === 'flimsy_door') {
         this.hud.bagOpen = false;
-        this.showToast('Crafted Flimsy Door! Walk to the hollowed giant oak base & press [E] to finish your Basic House!', 5.0);
+        this.showToast('Crafted Flimsy Door! Walk to the hollowed giant oak trunk base & press [E] to finish your Basic House!', 5.0);
       } else if (recipe.outputId === 'sleeping_bag' || recipe.outputId === 'storage_box' || recipe.outputId === 'big_box') {
         this.hud.bagOpen = false;
         const inShelter = this.interior === 'tent' || this.interior === 'house';
         this.showToast(
           inShelter
-            ? `Crafted ${recipe.name}! Press [E] to place it inside.`
-            : `Crafted ${recipe.name}! Enter your Tent or Basic House [E] and press [E] to place it inside.`,
-          4.5
+            ? `Crafted ${recipe.name}! Walk to where you want it & press [E] to set it down.`
+            : `Crafted ${recipe.name}! Enter your Tent or Basic House [E], stand where you want it & press [E].`,
+          4.8
         );
       } else {
         this.showToast(`Crafted ${recipe.name}!`, 3.2);
@@ -2040,7 +2240,7 @@ export class ClearingScene implements Scene {
   private tryPlaceItem(id: PlaceableItemId): void {
     if (id === 'flimsy_shovel' || id === 'flimsy_door') {
       if (this.interior !== 'none') {
-        this.showToast('Step outside to the base of the giant oak tree in your clearing!');
+        this.showToast('Step outside to the base of the giant oak trunk in your clearing!');
         return;
       }
       if (Math.hypot(this.player.x - POINTS.oakTreeBase.x, this.player.y - POINTS.oakTreeBase.y) <= 170) {
@@ -2062,18 +2262,18 @@ export class ClearingScene implements Scene {
         return;
       }
       if (this.campfirePos) {
-        this.showToast('Your Campfire is already burning warmly in the clearing!');
+        this.showToast('You already have a Campfire lit! Stand near it & press [Q] to pick it up or [X] to destroy it.', 4.5);
         return;
       }
       if (!this.inventory.remove('campfire', 1)) return;
-      let fireX = this.player.x + (this.player.facingLeft ? -85 : 85);
-      let fireY = this.player.y + 8;
+      let fireX = this.player.x;
+      let fireY = this.player.y + 6;
       if (!isWalkable(fireX, fireY, false)) {
         fireX = this.player.x;
-        fireY = this.player.y + 8;
+        fireY = this.player.y;
       }
       this.props.push({
-        id: 'clearing_campfire',
+        id: `campfire_${Date.now()}`,
         kind: 'campfire',
         textureKey: 'campfire',
         x: fireX,
@@ -2087,7 +2287,7 @@ export class ClearingScene implements Scene {
       this.campfirePos = { x: fireX, y: fireY };
       this.spawnLeafDust(fireX, fireY);
       this.app.audio.playCraftSuccess();
-      this.showToast('Lit your Campfire! Stay nearby to keep warm in winter & press [E] to grill mushrooms.', 5.5);
+      this.showToast('Lit your Campfire here! [E] Grill mushrooms • [Q] Pick up • [X] Destroy.', 5.5);
       return;
     }
 
@@ -2100,11 +2300,11 @@ export class ClearingScene implements Scene {
         this.showToast('Select your crafted Leaf-and-Stick Tent first!');
         return;
       }
-      let tentX = this.player.x + (this.player.facingLeft ? -95 : 95);
-      let tentY = this.player.y - 10;
+      let tentX = this.player.x;
+      let tentY = this.player.y - 6;
       if (!isWalkable(tentX, tentY, false)) {
         tentX = this.player.x;
-        tentY = this.player.y - 10;
+        tentY = this.player.y;
       }
       this.props.push({
         id: `tent_${Date.now()}`,
@@ -2122,7 +2322,7 @@ export class ClearingScene implements Scene {
       this.tentPos = { x: tentX, y: tentY };
       this.spawnLeafDust(tentX, tentY);
       this.app.audio.playCraftSuccess();
-      this.showToast('Leaf-and-Stick Tent pitched! Press [E] near it to step inside.', 5.0);
+      this.showToast('Leaf-and-Stick Tent pitched here! [E] Enter • [Q] Pick up • [X] Destroy.', 5.0);
       return;
     }
 
@@ -2131,37 +2331,20 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    if (id === 'sleeping_bag') {
-      if (this.sleepingBagPlaced) {
-        this.showToast('Your Sleeping Bag is already laid out inside your shelter!');
-        return;
-      }
-      if (!this.inventory.remove('sleeping_bag', 1)) return;
-      this.sleepingBagPlaced = true;
-      this.nudgeOutOfTentBlockers();
-      this.app.audio.playCraftSuccess();
-      this.showToast('Unrolled your Sleeping Bag! Press [E] near it anytime to sleep until morning.', 4.5);
-    } else if (id === 'storage_box') {
-      if (this.storageBoxPlaced) {
-        this.showToast('Your Storage Box is already placed inside your shelter!');
-        return;
-      }
-      if (!this.inventory.remove('storage_box', 1)) return;
-      this.storageBoxPlaced = true;
-      this.nudgeOutOfTentBlockers();
-      this.app.audio.playCraftSuccess();
-      this.showToast('Placed your 5-slot Storage Box! Press [E] near it to store items.', 4.5);
-    } else if (id === 'big_box') {
-      if (this.bigBoxPlaced) {
-        this.showToast('Your 10-slot Big Box is already placed inside your shelter!');
-        return;
-      }
-      if (!this.inventory.remove('big_box', 1)) return;
-      this.bigBoxPlaced = true;
-      this.nudgeOutOfTentBlockers();
-      this.app.audio.playCraftSuccess();
-      this.showToast('Placed your 10-slot Big Box! Press [E] near it to store items.', 4.5);
+    const room = this.interior;
+    if (this.getRoomFurniture(room).some((f) => f.kind === id)) {
+      this.showToast(`You already placed a ${ITEMS[id].name} in here! Press [Q] next to it to pick it up & move it.`, 4.5);
+      return;
     }
+
+    if (this.inventory.count(id) <= 0) return;
+    const placed = this.placeInteriorFurnitureAtPlayer(id);
+    if (!placed) return;
+
+    this.inventory.remove(id, 1);
+    this.app.audio.playCraftSuccess();
+    const action = id === 'sleeping_bag' ? 'sleep' : 'open storage';
+    this.showToast(`Placed your ${ITEMS[id].name} right where you stood! [E] ${action} • [Q] Pick up • [X] Destroy.`, 4.8);
   }
 
   private findNearestInteractable(): WorldProp | null {
@@ -2183,25 +2366,34 @@ export class ClearingScene implements Scene {
 
   private computeContextPrompt(): string {
     if (this.interior === 'tent' || this.interior === 'house') {
-      const isHouse = this.interior === 'house';
+      const room = this.interior;
+      const isHouse = room === 'house';
       const label = isHouse ? 'Basic Oak House' : 'Leaf-and-Stick Tent';
-      const bagPos = isHouse ? HOUSE_SLEEPING_BAG : TENT_SLEEPING_BAG;
-      const boxPos = isHouse ? HOUSE_STORAGE_BOX : TENT_STORAGE_BOX;
-      const bigPos = isHouse ? HOUSE_BIG_BOX : TENT_BIG_BOX;
       const exitPos = isHouse ? { x: 755, y: 595, r: 78 } : { x: 640, y: 540, r: 70 };
+      const roomItems = this.getRoomFurniture(room);
+      const hasKind = (k: InteriorFurnitureKind) => roomItems.some((f) => f.kind === k);
 
       const activeSlot = this.inventory.getActiveSlot();
-      if (activeSlot && activeSlot.id === 'sleeping_bag' && !this.sleepingBagPlaced) return `Press [E] to unroll Sleeping Bag inside your ${label}`;
-      if (activeSlot && activeSlot.id === 'storage_box' && !this.storageBoxPlaced) return `Press [E] to place Storage Box inside your ${label}`;
-      if (activeSlot && activeSlot.id === 'big_box' && !this.bigBoxPlaced) return `Press [E] to place Big Box (10 slots) inside your ${label}`;
+      if (activeSlot && activeSlot.id === 'sleeping_bag' && !hasKind('sleeping_bag')) return 'Press [E] to place Sleeping Bag right where you are standing';
+      if (activeSlot && activeSlot.id === 'storage_box' && !hasKind('storage_box')) return 'Press [E] to place Storage Box right where you are standing';
+      if (activeSlot && activeSlot.id === 'big_box' && !hasKind('big_box')) return 'Press [E] to place Big Box (10 slots) right where you are standing';
       if (Math.hypot(this.player.x - exitPos.x, this.player.y - exitPos.y) < exitPos.r) return 'Press [E] or [Esc] to step outside';
-      if (this.sleepingBagPlaced && Math.hypot(this.player.x - bagPos.x, this.player.y - bagPos.y) < 115) return 'Press [E] to sleep in your Sleeping Bag until morning';
-      if (this.storageBoxPlaced && Math.hypot(this.player.x - boxPos.x, this.player.y - boxPos.y) < 115) return 'Press [E] to open Storage Box (5 slots)';
-      if (this.bigBoxPlaced && Math.hypot(this.player.x - bigPos.x, this.player.y - bigPos.y) < 120) return 'Press [E] to open Big Box (10 slots)';
-      if (!this.bigBoxPlaced && this.inventory.count('big_box') > 0) return `Press [E] to place Big Box (10 slots) inside your ${label}`;
-      if (!this.storageBoxPlaced && this.inventory.count('storage_box') > 0) return `Press [E] to place Storage Box inside your ${label}`;
-      if (!this.sleepingBagPlaced && this.inventory.count('sleeping_bag') > 0) return `Press [E] to unroll Sleeping Bag inside your ${label}`;
-      return `Inside ${label}  •  Walk to the doorway [E] to exit`;
+
+      const nearF = this.findNearestPlacedFurniture(122);
+      if (nearF) {
+        const useTxt =
+          nearF.kind === 'sleeping_bag'
+            ? '[E] Sleep'
+            : nearF.kind === 'storage_box'
+              ? '[E] Open Storage Box'
+              : '[E] Open Big Box (10 slots)';
+        return `${useTxt}   •   [Q] Pick Up   •   [X] Destroy`;
+      }
+
+      if (!hasKind('big_box') && this.inventory.count('big_box') > 0) return 'Walk to your chosen spot & press [E] to place Big Box here';
+      if (!hasKind('storage_box') && this.inventory.count('storage_box') > 0) return 'Walk to your chosen spot & press [E] to place Storage Box here';
+      if (!hasKind('sleeping_bag') && this.inventory.count('sleeping_bag') > 0) return 'Walk to your chosen spot & press [E] to place Sleeping Bag here';
+      return `Inside ${label}  •  [Q] Pick Up Placed  •  [X] Destroy  •  Doorway [E] to exit`;
     }
     if (this.interior === 'boot') {
       if (Math.hypot(this.player.x - 640, this.player.y - 595) < 75) return 'Press [E] or [Esc] to step outside';
@@ -2426,7 +2618,12 @@ export class ClearingScene implements Scene {
         }
         this.renderInteractBadge(ctx, spot.x, spot.y - 135, label);
       } else if (near && !this.sparrow.isFlying) {
-        const nearLabel = near.kind === 'tent' ? '[E] Enter Tent' : near.kind === 'campfire' ? '[E] Campfire' : '[E] Gather';
+        const nearLabel =
+          near.kind === 'tent'
+            ? '[E] Enter Tent • [Q] Move • [X] Destroy'
+            : near.kind === 'campfire'
+              ? '[E] Campfire • [Q] Move • [X] Destroy'
+              : '[E] Gather';
         this.renderInteractBadge(ctx, near.x, near.y - near.displayHeight - 10, nearLabel);
       } else if (!this.sparrow.isFlying && spot) {
         const label = spot.id === 'boot_door' && this.isClaudInside() ? '[E] Enter Boot' : spot.badge;
@@ -2520,13 +2717,14 @@ export class ClearingScene implements Scene {
   }
 
   private renderOakTreeDoorway(ctx: CanvasRenderingContext2D): void {
-    const x = POINTS.oakTreeBase.x + 42;
-    const y = POINTS.oakTreeBase.y - 10;
+    // Centered squarely at the solid base of the giant oak trunk (above the sprawling lower roots)
+    const x = POINTS.oakTreeBase.x;
+    const y = POINTS.oakTreeBase.y - 6;
 
     if (this.basicHouseBuilt) {
       const doorTex = this.app.getTexture('flimsy_door');
       if (doorTex) {
-        const dh = 148;
+        const dh = 146;
         const dw = (doorTex.width / doorTex.height) * dh;
         ctx.save();
         ctx.drawImage(doorTex, x - dw / 2, y - dh + 18, dw, dh);
@@ -2685,40 +2883,36 @@ export class ClearingScene implements Scene {
 
     if (this.interior === 'tent' || this.interior === 'house') {
       const isHouse = this.interior === 'house';
-      const bagPos = isHouse ? HOUSE_SLEEPING_BAG : TENT_SLEEPING_BAG;
-      const boxPos = isHouse ? HOUSE_STORAGE_BOX : TENT_STORAGE_BOX;
-      const bigPos = isHouse ? HOUSE_BIG_BOX : TENT_BIG_BOX;
-
-      if (this.sleepingBagPlaced) {
-        const bagTex = this.app.getTexture('sleeping_bag');
-        if (bagTex) {
+      for (const f of this.getRoomFurniture(this.interior)) {
+        if (f.kind === 'sleeping_bag') {
+          const bagTex = this.app.getTexture('sleeping_bag');
+          if (bagTex) {
+            drawList.push({
+              ySort: f.y,
+              draw: () => {
+                const dh = 108;
+                const dw = (bagTex.width / bagTex.height) * dh;
+                ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
+                ctx.beginPath();
+                ctx.ellipse(f.x, f.y - 3, 62, 19, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.drawImage(bagTex, f.x - dw / 2, f.y - dh + 12, dw, dh);
+              }
+            });
+          }
+        } else if (f.kind === 'storage_box') {
+          const boxTex = this.app.getTexture('storage_box');
           drawList.push({
-            ySort: bagPos.y,
-            draw: () => {
-              const dh = 108;
-              const dw = (bagTex.width / bagTex.height) * dh;
-              ctx.fillStyle = 'rgba(28, 17, 8, 0.28)';
-              ctx.beginPath();
-              ctx.ellipse(bagPos.x, bagPos.y - 3, 62, 19, 0, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.drawImage(bagTex, bagPos.x - dw / 2, bagPos.y - dh + 12, dw, dh);
-            }
+            ySort: f.y,
+            draw: () => this.renderStorageBoxInTent(ctx, boxTex, f.x, f.y)
+          });
+        } else if (f.kind === 'big_box') {
+          const bigTex = this.app.getTexture('big_box');
+          drawList.push({
+            ySort: f.y,
+            draw: () => this.renderBigBoxInShelter(ctx, bigTex, f.x, f.y, isHouse ? 104 : 84)
           });
         }
-      }
-      if (this.storageBoxPlaced) {
-        const boxTex = this.app.getTexture('storage_box');
-        drawList.push({
-          ySort: boxPos.y,
-          draw: () => this.renderStorageBoxInTent(ctx, boxTex, boxPos.x, boxPos.y)
-        });
-      }
-      if (this.bigBoxPlaced) {
-        const bigTex = this.app.getTexture('big_box');
-        drawList.push({
-          ySort: bigPos.y,
-          draw: () => this.renderBigBoxInShelter(ctx, bigTex, bigPos.x, bigPos.y, isHouse ? 104 : 84)
-        });
       }
     } else if (this.interior === 'boot') {
       const claudTex = this.app.getTexture('npc_claud');
@@ -2783,17 +2977,15 @@ export class ClearingScene implements Scene {
     if (Math.hypot(this.player.x - exitX, this.player.y - exitY) < exitR) {
       this.renderInteractBadge(ctx, exitX, exitY - 22, '[E] Exit');
     } else if (this.interior === 'tent' || this.interior === 'house') {
-      const isHouse = this.interior === 'house';
-      const bagPos = isHouse ? HOUSE_SLEEPING_BAG : TENT_SLEEPING_BAG;
-      const boxPos = isHouse ? HOUSE_STORAGE_BOX : TENT_STORAGE_BOX;
-      const bigPos = isHouse ? HOUSE_BIG_BOX : TENT_BIG_BOX;
-
-      if (this.sleepingBagPlaced && Math.hypot(this.player.x - bagPos.x, this.player.y - bagPos.y) < 115) {
-        this.renderInteractBadge(ctx, bagPos.x, bagPos.y - 105, '[E] Sleep');
-      } else if (this.storageBoxPlaced && Math.hypot(this.player.x - boxPos.x, this.player.y - boxPos.y) < 115) {
-        this.renderInteractBadge(ctx, boxPos.x, boxPos.y - 100, '[E] Open Box');
-      } else if (this.bigBoxPlaced && Math.hypot(this.player.x - bigPos.x, this.player.y - bigPos.y) < 120) {
-        this.renderInteractBadge(ctx, bigPos.x, bigPos.y - 105, '[E] Open Big Box');
+      const nearF = this.findNearestPlacedFurniture(122);
+      if (nearF) {
+        const badge =
+          nearF.kind === 'sleeping_bag'
+            ? '[E] Sleep • [Q] Move • [X] Destroy'
+            : nearF.kind === 'storage_box'
+              ? '[E] Open • [Q] Move • [X] Destroy'
+              : '[E] Big Box • [Q] Move • [X] Destroy';
+        this.renderInteractBadge(ctx, nearF.x, nearF.y - 102, badge);
       }
     } else if (this.interior === 'boot' && Math.hypot(this.player.x - 540, this.player.y - 440) < 155) {
       this.renderInteractBadge(ctx, 540, 290, '[E] Talk');
