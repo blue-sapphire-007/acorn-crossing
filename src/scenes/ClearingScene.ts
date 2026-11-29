@@ -5,16 +5,31 @@ import type { BagSlot, ItemId } from '../systems/InventorySystem.ts';
 import { CraftingSystem, PHASE1_RECIPES, PHASE2_RECIPES } from '../systems/CraftingSystem.ts';
 import type { CraftingRecipe } from '../systems/CraftingSystem.ts';
 import { StorybookHUD, getSellPrice } from '../ui/StorybookHUD.ts';
-import type { PlaceableItemId, ShopOffer } from '../ui/StorybookHUD.ts';
+import type { MailboxLetterView, PlaceableItemId, ShopOffer } from '../ui/StorybookHUD.ts';
 import { FogOfWar } from '../systems/FogOfWar.ts';
 import { CollageMap } from '../ui/CollageMap.ts';
 import { NotebookModal } from '../ui/NotebookModal.ts';
 import { TimeSystem } from '../systems/TimeSystem.ts';
 import type { Season } from '../systems/TimeSystem.ts';
-import { WORLD_W, WORLD_H, CELL_W, CELL_H, LANDMARKS, POINTS, WorldBackground, isWalkable, pointInBlocker, generateZoneSpawns, seededRandom } from '../world/WorldLayout.ts';
-import type { Blocker } from '../world/WorldLayout.ts';
+import { WORLD_W, WORLD_H, CELL_W, CELL_H, LANDMARKS, POINTS, VILLAGER_HOUSES, WorldBackground, isWalkable, pointInBlocker, generateZoneSpawns, seededRandom } from '../world/WorldLayout.ts';
+import type { Blocker, VillagerHouseId } from '../world/WorldLayout.ts';
 import { VILLAGERS, VILLAGER_BY_ID } from '../world/Villagers.ts';
 import type { VillagerId } from '../world/Villagers.ts';
+
+const SWEETPEA_VISIT_INTERVAL = 5;
+
+type MailKind = 'florin_family' | 'sweetpea' | 'poppyseed_house' | 'thorne_house';
+
+interface MailLetter {
+  id: string;
+  kind: MailKind;
+  sender: string;
+  subject: string;
+  body: string;
+  daySent: number;
+  arrivalDay: number;
+  read: boolean;
+}
 
 interface WorldProp {
   id: string;
@@ -311,6 +326,9 @@ export class ClearingScene implements Scene {
   private coldWarned: boolean = false;
   private claudSpringTalked: boolean = false;
   private mailboxPlaced: boolean = false;
+  private mailboxPos: { x: number; y: number } | null = null;
+  private mailLetters: MailLetter[] = [];
+  private builtHouses: Set<VillagerHouseId> = new Set();
 
   // Village NPCs & Companion Pet state (from character design sheets)
   private activeVillagers: Set<VillagerId> = new Set(['claud']);
@@ -319,13 +337,17 @@ export class ClearingScene implements Scene {
   private villagerGiftedToday: Set<VillagerId> = new Set();
   private chapter2FamilyArrived: boolean = false;
   private metSweetpea: boolean = false;
-  private postSweetpeaArrived: boolean = false;
+  private poppyseedHouseArrived: boolean = false;
+  private thorneHouseArrived: boolean = false;
+  private sweetpeaVisitingToday: boolean = false;
+  private sweetpeaEverVisited: boolean = false;
+  private sweetpeaNextVisitDay: number | null = null;
   private twigRecipeUnlocked: boolean = false;
   private thorneRecipeUnlocked: boolean = false;
   private hasPetMouse: boolean = false;
   private petMouse = { x: POINTS.playerStart.x - 42, y: POINTS.playerStart.y + 18, facing: 1 as 1 | -1, hopPhase: 0 };
 
-  /** Story progression flags. Sweetpea arrives once 3+ villagers settle or in Chapter 3 (or ?sweetpea=1). */
+  /** Story progression flags. Sweetpea visits once every 5 days after mailing your Mailbox the day before. */
   private storyFlags = {
     sweetpeaArrived: false
   };
@@ -374,6 +396,9 @@ export class ClearingScene implements Scene {
     this.coldWarned = false;
     this.claudSpringTalked = false;
     this.mailboxPlaced = false;
+    this.mailboxPos = null;
+    this.mailLetters = [];
+    this.builtHouses = new Set();
 
     this.activeVillagers = new Set(['claud']);
     this.metVillagers = new Set();
@@ -381,7 +406,11 @@ export class ClearingScene implements Scene {
     this.villagerGiftedToday = new Set();
     this.chapter2FamilyArrived = false;
     this.metSweetpea = false;
-    this.postSweetpeaArrived = false;
+    this.poppyseedHouseArrived = false;
+    this.thorneHouseArrived = false;
+    this.sweetpeaVisitingToday = false;
+    this.sweetpeaEverVisited = false;
+    this.sweetpeaNextVisitDay = null;
     this.twigRecipeUnlocked = false;
     this.thorneRecipeUnlocked = false;
     this.hasPetMouse = false;
@@ -390,17 +419,41 @@ export class ClearingScene implements Scene {
     // Debug / later-chapter hooks: ?sweetpea=1, ?winter=1, ?spring=1, ?village=1, ?day=15
     const params = new URLSearchParams(window.location.search);
     this.storyFlags.sweetpeaArrived = params.get('sweetpea') === '1';
+    if (params.get('sweetpea') === '1') {
+      this.sweetpeaVisitingToday = true;
+      this.sweetpeaEverVisited = true;
+      this.sweetpeaNextVisitDay = this.timeSystem.getTotalDay();
+    }
     if (params.get('village') === '1') {
       this.timeSystem.month = 3;
       this.timeSystem.day = 3;
       this.chapter2RecipesUnlocked = true;
       this.basicHouseBuilt = true;
       this.treeHollowed = true;
+      this.mailboxPlaced = true;
+      this.mailboxPos = { x: POINTS.mailboxSpot.x, y: POINTS.mailboxSpot.y };
       this.storyFlags.sweetpeaArrived = true;
+      this.sweetpeaVisitingToday = true;
+      this.sweetpeaEverVisited = true;
+      this.sweetpeaNextVisitDay = this.timeSystem.getTotalDay();
       this.metSweetpea = true;
       this.chapter2FamilyArrived = true;
-      this.postSweetpeaArrived = true;
+      this.poppyseedHouseArrived = true;
+      this.thorneHouseArrived = true;
+      this.builtHouses.add('florin');
+      this.builtHouses.add('poppyseed');
+      this.builtHouses.add('thorne');
       for (const v of VILLAGERS) this.activeVillagers.add(v.id);
+      this.mailLetters.push({
+        id: 'welcome_village',
+        kind: 'thorne_house',
+        sender: 'Your Village Neighbors',
+        subject: 'Settled Into Our Cottages!',
+        body: "Florin's family is cozy by Pinecone Lake, Poppyseed & Chestnut are right of Florin's, and Thorne's Cottage is under Sweetpea's Post!",
+        daySent: this.timeSystem.getTotalDay() - 1,
+        arrivalDay: this.timeSystem.getTotalDay(),
+        read: true
+      });
     } else if (params.get('spring') === '1') {
       this.timeSystem.month = 3;
       this.timeSystem.day = 1;
@@ -418,7 +471,21 @@ export class ClearingScene implements Scene {
 
     this.populateClearing();
     this.populateWorld();
-    if (this.storyFlags.sweetpeaArrived) {
+    if (this.mailboxPlaced && this.mailboxPos) {
+      this.props.push({
+        id: 'clearing_mailbox',
+        kind: 'mailbox',
+        textureKey: 'mailbox',
+        x: this.mailboxPos.x,
+        y: this.mailboxPos.y,
+        displayHeight: 112,
+        charges: 1,
+        maxCharges: 1,
+        respawnTimer: 0,
+        label: 'Village Mailbox'
+      });
+    }
+    if (this.sweetpeaVisitingToday) {
       this.activeVillagers.add('sweetpea');
     }
     this.syncVillagerProps();
@@ -527,9 +594,134 @@ export class ClearingScene implements Scene {
     }
   }
 
+  private getActiveHouseBlockers(): Blocker[] {
+    const out: Blocker[] = [];
+    for (const hid of this.builtHouses) {
+      out.push(VILLAGER_HOUSES[hid].blocker);
+    }
+    return out;
+  }
+
+  private getUnreadMailCount(): number {
+    let n = 0;
+    for (const l of this.mailLetters) if (!l.read) n++;
+    return n;
+  }
+
+  private getDaysUntilSweetpea(): number | null {
+    if (this.sweetpeaVisitingToday || this.sweetpeaNextVisitDay === null) return null;
+    return Math.max(1, this.sweetpeaNextVisitDay - this.timeSystem.getTotalDay());
+  }
+
+  private getMailLetterViews(): MailboxLetterView[] {
+    const today = this.timeSystem.getTotalDay();
+    return this.mailLetters.map((l) => ({
+      id: l.id,
+      sender: l.sender,
+      subject: l.subject,
+      body: l.body,
+      arrivesTomorrow: l.arrivalDay > today,
+      read: l.read
+    }));
+  }
+
+  private openMailbox(): void {
+    this.hud.bagOpen = false;
+    this.hud.activeStorage = null;
+    this.hud.shopOpen = false;
+    for (const l of this.mailLetters) l.read = true;
+    this.hud.mailboxOpen = true;
+    this.app.audio.playLeafStep();
+  }
+
+  /**
+   * Nobody can move in or visit until you craft & place a Village Mailbox,
+   * because every newcomer and Sweetpea must mail you a letter the day BEFORE they arrive.
+   */
+  private schedulePendingMailForToday(announceToast: boolean = true): string[] {
+    if (!this.mailboxPlaced) return [];
+    const today = this.timeSystem.getTotalDay();
+    const sentSubjects: string[] = [];
+
+    const hasPending = (kind: MailKind) => this.mailLetters.some((l) => l.kind === kind && l.arrivalDay > today);
+    const pushLetter = (kind: MailKind, sender: string, subject: string, body: string, arrivalDay: number) => {
+      this.mailLetters.unshift({
+        id: `${kind}_${today}_${this.mailLetters.length}`,
+        kind,
+        sender,
+        subject,
+        body,
+        daySent: today,
+        arrivalDay,
+        read: false
+      });
+      sentSubjects.push(sender);
+    };
+
+    // Wave 1: Florin, Chrysanthemum & Cliff mail the day before building their lakeside cottage
+    if (!this.chapter2FamilyArrived && !hasPending('florin_family')) {
+      pushLetter(
+        'florin_family',
+        'Florin, Chrysanthemum & Cliff',
+        'Moving By Pinecone Lake Tomorrow!',
+        'Dear Acorn — We spotted your new Mailbox in the woods! Tomorrow we are building our family cottage by Pinecone Lake (north-west). Come visit!',
+        today + 1
+      );
+    }
+
+    // Sweetpea: visits ONLY once every 5 days, and mails the day BEFORE every visit!
+    if (this.chapter2FamilyArrived && !this.sweetpeaVisitingToday) {
+      if (this.sweetpeaNextVisitDay === null || today >= this.sweetpeaNextVisitDay) {
+        // First visit (or rescheduled if Mailbox was missing): mail today, arrive tomorrow
+        this.sweetpeaNextVisitDay = today + 1;
+      }
+      if (today === this.sweetpeaNextVisitDay - 1 && !hasPending('sweetpea')) {
+        pushLetter(
+          'sweetpea',
+          'Sweetpea (Traveling Merchant)',
+          'Visiting Tomorrow!',
+          "Dear Acorn — Packing my patchwork wagon with berries, seeds & cloth! I'll park at Sweetpea's Traveling Post (north-east) TOMORROW. I visit once every 5 days!",
+          today + 1
+        );
+      }
+    }
+
+    // Wave 2: Chestnut & Poppyseed mail after Sweetpea's first visit, then build right of Florin's house
+    if (this.sweetpeaEverVisited && !this.poppyseedHouseArrived && !hasPending('poppyseed_house')) {
+      pushLetter(
+        'poppyseed_house',
+        'Poppyseed & Chestnut',
+        "Building Right of Florin's Tomorrow!",
+        "Dear Acorn — Sweetpea told us all about your village! Tomorrow we're building our flower cottage in the sunny clearing to the right of Florin's lakeside house!",
+        today + 1
+      );
+    }
+
+    // Wave 3: Mistress Thorne, Lady Cicada & Twig mail after Chestnut & Poppyseed arrive, then build under Sweetpea's outpost
+    if (this.poppyseedHouseArrived && !this.thorneHouseArrived && !hasPending('thorne_house')) {
+      pushLetter(
+        'thorne_house',
+        'Mistress Thorne, Cicada & Twig',
+        "Moving Under Sweetpea's Post Tomorrow!",
+        "Dear Acorn — Sweetpea raved about your peaceful woods! Tomorrow we're settling into Thorne's Cottage in the clearing just under Sweetpea's Traveling Post!",
+        today + 1
+      );
+    }
+
+    if (sentSubjects.length > 0 && announceToast) {
+      this.app.audio.playSparrowChirp();
+      this.showToast(
+        `📬 New letter in your Mailbox from ${sentSubjects.join(' & ')}! Press [E] at your Mailbox to read who's coming tomorrow!`,
+        6.5
+      );
+    }
+    return sentSubjects;
+  }
+
   private handleDayAdvance(prevSeason: Season, slept: boolean): void {
     const newSeason = this.timeSystem.getSeason();
     const day = this.timeSystem.day;
+    const today = this.timeSystem.getTotalDay();
     this.villagerGiftedToday.clear();
 
     // On Winter Day 2+, once Claud has already gifted his Chapter 2 tools & recipes, he heads back to his boot
@@ -538,22 +730,34 @@ export class ClearingScene implements Scene {
       this.buildHotspots();
     }
 
-    // Chapter 2 Villager Wave: Florin, Chrysanthemum & Cliff move to your village in Chapter 2
-    if (this.timeSystem.getChapter() >= 2 && day >= 2 && !this.chapter2FamilyArrived) {
-      this.arriveChapter2Family(true);
+    // Sweetpea visits for 1 day every 5 days — pack up her wagon the next morning!
+    if (this.sweetpeaVisitingToday) {
+      this.departSweetpea();
     }
 
-    // Post-Sweetpea Villager Wave: Poppyseed & Chestnut + Mistress Thorne, Lady Cicada & Twig move in after Sweetpea's first visit!
-    if (this.metSweetpea && !this.postSweetpeaArrived) {
-      this.arrivePostSweetpeaVillagers();
-      return;
+    // Process scheduled arrivals ONLY if the player has a Mailbox AND received a letter the day before!
+    const arrivedToday: string[] = [];
+    if (this.mailboxPlaced) {
+      const dueLetters = this.mailLetters.filter((l) => l.arrivalDay === today);
+      for (const letter of dueLetters) {
+        if (letter.kind === 'florin_family' && !this.chapter2FamilyArrived) {
+          this.arriveChapter2Family(true);
+          arrivedToday.push("Florin's family built their cottage by Pinecone Lake");
+        } else if (letter.kind === 'sweetpea' && !this.sweetpeaVisitingToday) {
+          this.arriveSweetpea();
+          arrivedToday.push("Sweetpea's Traveling Post is open today (north-east)");
+        } else if (letter.kind === 'poppyseed_house' && !this.poppyseedHouseArrived) {
+          this.arrivePoppyseedHouse();
+          arrivedToday.push("Chestnut & Poppyseed built their cottage right of Florin's");
+        } else if (letter.kind === 'thorne_house' && !this.thorneHouseArrived) {
+          this.arriveThorneHouse();
+          arrivedToday.push("Mistress Thorne's family built their cottage under Sweetpea's Post");
+        }
+      }
     }
 
-    // Chapter 3: The day after you talk to Claud in Spring, he delivers a Mailbox & Sweetpea starts visiting weekly
-    if (this.timeSystem.getChapter() >= 3 && this.claudSpringTalked && !this.mailboxPlaced) {
-      this.deliverSpringMailbox();
-      return;
-    }
+    // Deliver any new day-before letters for tomorrow
+    const newMailFrom = this.schedulePendingMailForToday(false);
 
     if (prevSeason !== newSeason) {
       this.applySeasonToWorld();
@@ -571,12 +775,30 @@ export class ClearingScene implements Scene {
         this.buildHotspots();
         this.app.audio.playCraftSuccess();
         this.showToast(
-          '🌸 Chapter 3: Spring — Day 1! Snow melts and food returns. Visit Claud to talk about starting a village!',
+          this.mailboxPlaced
+            ? '🌸 Chapter 3: Spring — Day 1! Snow melts and food returns. Check your Mailbox for letters!'
+            : '🌸 Chapter 3: Spring — Day 1! Snow melts! Craft & place a Mailbox [Tab] so neighbors can mail you before moving in!',
           6.5
         );
       } else {
         this.showToast(`Chapter ${this.timeSystem.getChapter()}: ${newSeason} — Day ${day} begins!`, 5.0);
       }
+      return;
+    }
+
+    if (arrivedToday.length > 0) {
+      this.app.audio.playCraftSuccess();
+      const mailTail = newMailFrom.length > 0 ? ' • 📬 New mail arrived in your Mailbox!' : '';
+      this.showToast(`🏡 ${arrivedToday.join(' • ')}!${mailTail}`, 7.5);
+      return;
+    }
+
+    if (newMailFrom.length > 0) {
+      this.app.audio.playSparrowChirp();
+      this.showToast(
+        `Day ${day} of ${newSeason} — 📬 New letter in your Mailbox from ${newMailFrom.join(' & ')}! Press [E] at Mailbox to read.`,
+        6.5
+      );
       return;
     }
 
@@ -600,7 +822,7 @@ export class ClearingScene implements Scene {
         x: v.x,
         y: v.y,
         displayHeight: v.displayHeight,
-        flipX: v.x < POINTS.playerStart.x,
+        flipX: v.id === 'cliff' || v.id === 'chestnut' || v.id === 'twig',
         charges: 0,
         maxCharges: 0,
         respawnTimer: 0,
@@ -609,74 +831,73 @@ export class ClearingScene implements Scene {
     }
   }
 
-  /** Brings Florin (fisher), Chrysanthemum (farmer), and Cliff (animal tamer) to your village in Chapter 2. */
+  /** Brings Florin (fisher), Chrysanthemum (farmer), and Cliff (animal tamer) to their lakeside cottage. */
   public arriveChapter2Family(silentToast: boolean = false): void {
     if (this.chapter2FamilyArrived) return;
     this.chapter2FamilyArrived = true;
+    this.builtHouses.add('florin');
     this.activeVillagers.add('florin');
     this.activeVillagers.add('chrysanthemum');
     this.activeVillagers.add('cliff');
     this.syncVillagerProps();
-    // With 3+ villagers in the clearing, Sweetpea the traveling merchant notices and begins visiting!
-    this.arriveSweetpea();
+    this.map.markDirty();
     this.buildHotspots();
     if (!silentToast) {
       this.app.audio.playCraftSuccess();
       this.showToast(
-        "🏡 New neighbors arrived! Florin, Chrysanthemum & Cliff moved into the west clearing — and Sweetpea's Traveling Post opened east!",
+        '🏡 Florin, Chrysanthemum & Cliff moved into their lakeside cottage by Pinecone Lake!',
         7.0
       );
     }
   }
 
-  /** Brings Poppyseed & Chestnut + Mistress Thorne, Lady Cicada & Twig after Sweetpea's first visit. */
-  public arrivePostSweetpeaVillagers(): void {
-    if (this.postSweetpeaArrived) return;
-    this.postSweetpeaArrived = true;
+  /** Brings Chestnut & Poppyseed to their flower cottage in the clearing right of Florin's house. */
+  public arrivePoppyseedHouse(): void {
+    if (this.poppyseedHouseArrived) return;
+    this.poppyseedHouseArrived = true;
+    this.builtHouses.add('poppyseed');
     this.activeVillagers.add('poppyseed');
     this.activeVillagers.add('chestnut');
+    this.syncVillagerProps();
+    this.map.markDirty();
+    this.buildHotspots();
+  }
+
+  /** Brings Mistress Thorne, Lady Cicada & Twig to Thorne's Cottage in the clearing under Sweetpea's outpost. */
+  public arriveThorneHouse(): void {
+    if (this.thorneHouseArrived) return;
+    this.thorneHouseArrived = true;
+    this.builtHouses.add('thorne');
     this.activeVillagers.add('thorne');
     this.activeVillagers.add('cicada');
     this.activeVillagers.add('twig');
     this.syncVillagerProps();
+    this.map.markDirty();
     this.buildHotspots();
-    this.app.audio.playCraftSuccess();
-    this.showToast(
-      '🎉 Word spread from Sweetpea! Poppyseed, Chestnut, Mistress Thorne, Lady Cicada & Chef Twig moved into your village!',
-      7.2
-    );
   }
 
-  private deliverSpringMailbox(): void {
-    if (this.mailboxPlaced) return;
-    this.mailboxPlaced = true;
-    this.props.push({
-      id: 'clearing_mailbox',
-      kind: 'mailbox',
-      textureKey: 'mailbox',
-      x: POINTS.mailboxSpot.x,
-      y: POINTS.mailboxSpot.y,
-      displayHeight: 112,
-      charges: 1,
-      maxCharges: 1,
-      respawnTimer: 0,
-      label: 'Village Mailbox'
-    });
-    this.arriveSweetpea();
-    this.buildHotspots();
-    this.app.audio.playCraftSuccess();
-    this.showToast(
-      "📬 Claud left you a Mailbox and mailed village advertisements! Sweetpea's Traveling Post is now visiting weekly too!",
-      6.8
-    );
-  }
-
-  /** Called when 3+ villagers move in or in Chapter 3: Spring (or ?sweetpea=1) to bring Sweetpea's wagon to her post. */
+  /** Brings Sweetpea's wagon to her Traveling Post for today (once every 5 days, after mailing the day before). */
   public arriveSweetpea(): void {
-    if (this.storyFlags.sweetpeaArrived) return;
+    this.sweetpeaVisitingToday = true;
+    this.sweetpeaEverVisited = true;
     this.storyFlags.sweetpeaArrived = true;
+    this.sweetpeaNextVisitDay = this.timeSystem.getTotalDay();
     this.activeVillagers.add('sweetpea');
     this.addSweetpeaProps();
+    this.map.markDirty();
+    this.buildHotspots();
+  }
+
+  /** Packs up Sweetpea's wagon the day after her visit and schedules her return 5 days from her visit day. */
+  private departSweetpea(): void {
+    this.sweetpeaVisitingToday = false;
+    this.storyFlags.sweetpeaArrived = false;
+    this.activeVillagers.delete('sweetpea');
+    this.hud.shopOpen = false;
+    this.props = this.props.filter((p) => p.id !== 'sweetpea_wagon' && p.id !== 'npc_sweetpea');
+    // Yesterday was her visit day (today - 1), so her next visit is (today - 1) + 5 = today + 4!
+    this.sweetpeaNextVisitDay = this.timeSystem.getTotalDay() + (SWEETPEA_VISIT_INTERVAL - 1);
+    this.map.markDirty();
     this.buildHotspots();
   }
 
@@ -792,8 +1013,10 @@ export class ClearingScene implements Scene {
       this.claudSpringTalked = true;
       this.app.audio.playCraftSuccess();
       this.showToast(
-        'Claud: "Starting a village in your clearing? Wonderful! Tomorrow I\'ll bring you a Mailbox and send out advertisements for new neighbors!"',
-        7.0
+        this.mailboxPlaced
+          ? 'Claud: "A cozy village is growing! Keep checking your Mailbox — neighbors & Sweetpea always write the day before they come!"'
+          : 'Claud: "Starting a village? Open [Tab] to craft a Village Mailbox (5 Sticks, 4 Leaves, 2 Grass) — nobody can come until they can mail you first!"',
+        7.2
       );
       return;
     }
@@ -808,15 +1031,16 @@ export class ClearingScene implements Scene {
     this.metSweetpea = true;
     this.hud.bagOpen = false;
     this.hud.activeStorage = null;
+    this.hud.mailboxOpen = false;
     this.hud.shopOpen = true;
     this.app.audio.playCraftSuccess();
     if (firstMeeting) {
       this.showToast(
-        'Sweetpea: "Lovely to meet you! Tomorrow I\'ll tell Poppyseed, Chestnut, and Mistress Thorne\'s family all about your village!"',
+        'Sweetpea: "Lovely to meet you! I visit once every 5 days — and I\'ll tell Poppyseed, Chestnut & Thorne to mail your Mailbox soon!"',
         6.5
       );
     } else {
-      this.showToast('Sweetpea: "Welcome back to my Traveling Post! Click items to buy supplies or sell from your satchel."', 4.5);
+      this.showToast('Sweetpea: "Welcome back! I\'m here today only (every 5 days) — buy supplies or sell extras from your satchel!"', 4.8);
     }
   }
 
@@ -980,11 +1204,10 @@ export class ClearingScene implements Scene {
       this.basicHouseBuilt = true;
       this.spawnLeafDust(POINTS.oakTreeBase.x, POINTS.oakTreeBase.y - 18);
       this.app.audio.playCraftSuccess();
-      if (this.timeSystem.getChapter() >= 2 && !this.chapter2FamilyArrived) {
-        this.arriveChapter2Family(true);
+      if (!this.mailboxPlaced) {
         this.showToast(
-          'Fitted your Flimsy Door! Your Oak Basic House is complete — and Florin, Chrysanthemum & Cliff moved into the west clearing!',
-          6.8
+          'Fitted your Flimsy Door! Your cozy Basic House is complete — craft a Mailbox [Tab] so neighbors can mail you before moving in!',
+          6.5
         );
       } else {
         this.showToast('Fitted your Flimsy Door! Your cozy Basic House is complete — press [E] to step inside!', 5.5);
@@ -1019,7 +1242,7 @@ export class ClearingScene implements Scene {
         }
       },
       {
-        id: 'lake_shore', x: POINTS.lakeShore.x, y: POINTS.lakeShore.y, radius: 140, badge: '[E] Look',
+        id: 'lake_shore', x: POINTS.lakeShore.x, y: POINTS.lakeShore.y, radius: 130, badge: '[E] Look',
         prompt: 'Press [E] to gaze across Pinecone Lake',
         onInteract: () => {
           this.player.health = Math.min(this.player.maxHealth, this.player.health + 5);
@@ -1049,7 +1272,7 @@ export class ClearingScene implements Scene {
       });
     }
 
-    // Active village neighbors in the clearing
+    // Active village neighbors outside their houses
     for (const v of VILLAGERS) {
       if (v.id === 'claud' || v.id === 'sweetpea') continue;
       if (!this.activeVillagers.has(v.id)) continue;
@@ -1064,38 +1287,64 @@ export class ClearingScene implements Scene {
       });
     }
 
-    if (this.mailboxPlaced) {
+    // Built villager cottage doors
+    for (const hid of this.builtHouses) {
+      const h = VILLAGER_HOUSES[hid];
       this.hotspots.push({
-        id: 'mailbox',
-        x: POINTS.mailboxSpot.x,
-        y: POINTS.mailboxSpot.y,
-        radius: 115,
-        badge: '[E] Check Mail',
-        prompt: 'Press [E] to check your Village Mailbox',
+        id: `house_${hid}`,
+        x: h.doorX,
+        y: h.doorY,
+        radius: 105,
+        badge: `[E] ${h.name}`,
+        prompt: `Press [E] to knock at ${h.name}`,
         onInteract: () => {
           this.app.audio.playLeafStep();
-          if (this.postSweetpeaArrived) {
-            this.showToast('📬 Letters from Poppyseed, Chestnut, and Mistress Thorne: "So happy to call Acorn Crossing home!"', 6.0);
-          } else if (this.metSweetpea) {
-            this.showToast('📬 Letter from Poppyseed & Mistress Thorne: "Sweetpea told us about your village — we\'re arriving tomorrow!"', 6.0);
-          } else {
-            this.showToast('📬 Mail from Claud: "Advertisements are out across Acornacopia! Visit Sweetpea east to spread the word!"', 6.0);
-          }
+          this.showToast(`🏡 ${h.knockToast}`, 5.5);
         }
       });
     }
 
-    if (this.storyFlags.sweetpeaArrived) {
+    if (this.mailboxPlaced && this.mailboxPos) {
+      this.hotspots.push({
+        id: 'mailbox',
+        x: this.mailboxPos.x,
+        y: this.mailboxPos.y,
+        radius: 120,
+        badge: '[E] Check Mail • [Q] Move • [X] Destroy',
+        prompt: 'Press [E] to check your Village Mailbox  •  [Q] Pick Up  •  [X] Destroy',
+        onInteract: () => this.openMailbox()
+      });
+    }
+
+    if (this.sweetpeaVisitingToday) {
       this.hotspots.push({
         id: 'sweetpea', x: POINTS.sweetpea.x, y: POINTS.sweetpea.y, radius: 145, badge: '[E] Shop w/ Sweetpea',
-        prompt: "Press [E] to buy & sell at Sweetpea's Traveling Post",
+        prompt: "Press [E] to buy & sell at Sweetpea's Traveling Post (here today!)",
         onInteract: () => this.openSweetpeaShop()
       });
     } else {
       this.hotspots.push({
         id: 'post_sign', x: POINTS.postSign.x, y: POINTS.postSign.y, radius: 130, badge: '[E] Read',
         prompt: 'Press [E] to read the weathered signpost',
-        onInteract: () => this.showToast('"Sweetpea\'s Traveling Post — back once 3–5 villagers settle here!" Deep wagon ruts circle the empty clearing.', 5.5)
+        onInteract: () => {
+          const daysLeft = this.getDaysUntilSweetpea();
+          if (!this.mailboxPlaced) {
+            this.showToast(
+              '"Sweetpea\'s Traveling Post — Craft & place a Mailbox [Tab] first! Sweetpea visits once every 5 days and mails you the day before."',
+              6.0
+            );
+          } else if (daysLeft !== null) {
+            this.showToast(
+              `"Sweetpea's Traveling Post — Visits once every 5 days! Next visit in ${daysLeft} day${daysLeft === 1 ? '' : 's'} (watch your Mailbox the day before!)."`,
+              6.0
+            );
+          } else {
+            this.showToast(
+              '"Sweetpea\'s Traveling Post — Visits once every 5 days after neighbors settle in! Watch your Mailbox the day before."',
+              5.8
+            );
+          }
+        }
       });
     }
   }
@@ -1185,6 +1434,7 @@ export class ClearingScene implements Scene {
         this.hud.bagOpen = false;
         this.hud.activeStorage = null;
         this.hud.shopOpen = false;
+        this.hud.mailboxOpen = false;
       }
       this.app.audio.playLeafStep();
     }
@@ -1194,6 +1444,7 @@ export class ClearingScene implements Scene {
         this.hud.bagOpen = false;
         this.hud.activeStorage = null;
         this.hud.shopOpen = false;
+        this.hud.mailboxOpen = false;
       }
       this.app.audio.playLeafStep();
     }
@@ -1207,11 +1458,16 @@ export class ClearingScene implements Scene {
 
     // Global UI hotkeys
     if (this.app.input.wasPressed('Tab') || this.app.input.wasPressed('KeyI')) {
-      if (this.hud.shopOpen) this.hud.shopOpen = false;
+      if (this.hud.mailboxOpen) this.hud.mailboxOpen = false;
+      else if (this.hud.shopOpen) this.hud.shopOpen = false;
       else if (this.hud.activeStorage) this.hud.activeStorage = null;
       else this.hud.bagOpen = !this.hud.bagOpen;
     }
     if (this.app.input.wasPressed('Escape')) {
+      if (this.hud.mailboxOpen) {
+        this.hud.mailboxOpen = false;
+        return;
+      }
       if (this.hud.shopOpen) {
         this.hud.shopOpen = false;
         return;
@@ -1230,6 +1486,12 @@ export class ClearingScene implements Scene {
       }
     }
 
+    // Close Mailbox modal quickly with [E]
+    if (this.hud.mailboxOpen && this.app.input.wasPressed('KeyE')) {
+      this.hud.mailboxOpen = false;
+      return;
+    }
+
     // Hotbar 1-5 selection
     for (let i = 1; i <= 5; i++) {
       if (this.app.input.wasPressed(`Digit${i}`)) {
@@ -1238,7 +1500,7 @@ export class ClearingScene implements Scene {
       }
     }
 
-    // Pointer clicks (HUD, Hotbar, Storage Box, Sweetpea Shop, or Bag/Craft modal)
+    // Pointer clicks (HUD, Hotbar, Storage Box, Sweetpea Shop, Mailbox, or Bag/Craft modal)
     if (this.app.input.consumeClick()) {
       const px = this.app.input.pointer.x;
       const py = this.app.input.pointer.y;
@@ -1254,7 +1516,7 @@ export class ClearingScene implements Scene {
       });
     }
 
-    if (this.hud.bagOpen || this.hud.activeStorage || this.hud.shopOpen) {
+    if (this.hud.bagOpen || this.hud.activeStorage || this.hud.shopOpen || this.hud.mailboxOpen) {
       return;
     }
 
@@ -1482,12 +1744,13 @@ export class ClearingScene implements Scene {
         // Solid scenery (oak trunk, lake water, Claud's boot) blocks walking, but
         // Maple Leaf can soar right over it. Slide along obstacles axis by axis.
         const flying = this.sparrow.isFlying;
-        if (isWalkable(nextX, nextY, flying)) {
+        const houseBlockers = flying ? undefined : this.getActiveHouseBlockers();
+        if (isWalkable(nextX, nextY, flying, houseBlockers)) {
           this.player.x = nextX;
           this.player.y = nextY;
-        } else if (isWalkable(nextX, this.player.y, flying)) {
+        } else if (isWalkable(nextX, this.player.y, flying, houseBlockers)) {
           this.player.x = nextX;
-        } else if (isWalkable(this.player.x, nextY, flying)) {
+        } else if (isWalkable(this.player.x, nextY, flying, houseBlockers)) {
           this.player.y = nextY;
         }
       }
@@ -1751,8 +2014,8 @@ export class ClearingScene implements Scene {
       this.app.audio.playWingFlap();
       this.showToast('Soaring above the clearing! Press [Space] again to land.');
     } else {
-      if (!isWalkable(this.player.x, this.player.y, false)) {
-        this.showToast("Can't land here — find solid ground away from the water and big roots!");
+      if (!isWalkable(this.player.x, this.player.y, false, this.getActiveHouseBlockers())) {
+        this.showToast("Can't land here — find solid ground away from cottages, water, and big roots!");
         return;
       }
       this.sparrow.isFlying = false;
@@ -1777,14 +2040,14 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    // 1. If holding Leaf-and-Stick Tent kit or Campfire in active hotbar slot, place it!
+    // 1. If holding Leaf-and-Stick Tent kit, Campfire, or Village Mailbox in active hotbar slot, place it!
     const activeSlot = this.inventory.getActiveSlot();
-    if (activeSlot && (activeSlot.id === 'tent_kit' || activeSlot.id === 'campfire')) {
+    if (activeSlot && (activeSlot.id === 'tent_kit' || activeSlot.id === 'campfire' || activeSlot.id === 'mailbox')) {
       this.tryPlaceItem(activeSlot.id);
       return;
     }
 
-    // Priority check: Claud visiting the clearing, village neighbors, Sweetpea, oak tree base, or mailbox
+    // Priority check: Claud visiting the clearing, village neighbors, cottages, Sweetpea, oak tree base, or mailbox
     const spot = this.findNearestHotspot();
     if (
       spot &&
@@ -1792,7 +2055,8 @@ export class ClearingScene implements Scene {
         spot.id === 'oak_tree_base' ||
         spot.id === 'mailbox' ||
         spot.id === 'sweetpea' ||
-        spot.id.startsWith('villager_'))
+        spot.id.startsWith('villager_') ||
+        spot.id.startsWith('house_'))
     ) {
       spot.onInteract();
       return;
@@ -1959,10 +2223,10 @@ export class ClearingScene implements Scene {
 
     const near = this.findNearestPlacedOutdoorProp(135);
     if (!near) {
-      this.showToast('Stand near your placed Tent or Campfire and press [Q] to pick it up!', 3.2);
+      this.showToast('Stand near your placed Tent, Campfire, or Mailbox and press [Q] to pick it up!', 3.2);
       return;
     }
-    const itemId: ItemId = near.kind === 'tent' ? 'tent_kit' : 'campfire';
+    const itemId: ItemId = near.kind === 'tent' ? 'tent_kit' : near.kind === 'campfire' ? 'campfire' : 'mailbox';
     if (!this.inventory.add(itemId, 1)) {
       this.showToast('Your 10-slot satchel is full! Free a slot before picking this up.', 3.8);
       return;
@@ -1974,6 +2238,11 @@ export class ClearingScene implements Scene {
       this.tentPos = remainingTent ? { x: remainingTent.x, y: remainingTent.y } : null;
     } else if (near.kind === 'campfire') {
       this.campfirePos = null;
+    } else if (near.kind === 'mailbox') {
+      this.mailboxPlaced = false;
+      this.mailboxPos = null;
+      this.hud.mailboxOpen = false;
+      this.buildHotspots();
     }
     this.spawnLeafDust(near.x, near.y);
     this.app.audio.playGather();
@@ -2017,11 +2286,11 @@ export class ClearingScene implements Scene {
 
     const near = this.findNearestPlacedOutdoorProp(135);
     if (!near) {
-      this.showToast('Stand near your placed Tent or Campfire and press [X] to destroy it (or use Destroy in [Tab] Bag).', 3.6);
+      this.showToast('Stand near your placed Tent, Campfire, or Mailbox and press [X] to destroy it (or use Destroy in [Tab] Bag).', 3.6);
       return;
     }
     const key = `prop:${near.id}`;
-    const label = near.kind === 'tent' ? 'Leaf-and-Stick Tent' : 'Campfire';
+    const label = near.kind === 'tent' ? 'Leaf-and-Stick Tent' : near.kind === 'campfire' ? 'Campfire' : 'Village Mailbox';
     if (this.pendingDestroy && this.pendingDestroy.key === key && this.sceneTime <= this.pendingDestroy.expiresAt) {
       this.pendingDestroy = null;
       this.props = this.props.filter((p) => p.id !== near.id);
@@ -2031,6 +2300,11 @@ export class ClearingScene implements Scene {
         this.tentPos = remainingTent ? { x: remainingTent.x, y: remainingTent.y } : null;
       } else if (near.kind === 'campfire') {
         this.campfirePos = null;
+      } else if (near.kind === 'mailbox') {
+        this.mailboxPlaced = false;
+        this.mailboxPos = null;
+        this.hud.mailboxOpen = false;
+        this.buildHotspots();
       }
       this.spawnLeafDust(near.x, near.y);
       this.app.audio.playLeafStep();
@@ -2045,7 +2319,7 @@ export class ClearingScene implements Scene {
     let best: WorldProp | null = null;
     let bestD = maxDist;
     for (const p of this.props) {
-      if (p.kind !== 'tent' && p.kind !== 'campfire') continue;
+      if (p.kind !== 'tent' && p.kind !== 'campfire' && p.kind !== 'mailbox') continue;
       const d = Math.hypot(p.x - this.player.x, p.y - this.player.y);
       if (d < bestD) {
         bestD = d;
@@ -2219,6 +2493,9 @@ export class ClearingScene implements Scene {
       } else if (recipe.outputId === 'campfire') {
         this.hud.bagOpen = false;
         this.showToast('Crafted Campfire! Stand outdoors in your clearing & press [E] to light it.', 4.5);
+      } else if (recipe.outputId === 'mailbox') {
+        this.hud.bagOpen = false;
+        this.showToast('Crafted Village Mailbox! Stand outdoors where you want it & press [E] to set it up!', 5.0);
       } else if (recipe.outputId === 'flimsy_door') {
         this.hud.bagOpen = false;
         this.showToast('Crafted Flimsy Door! Walk to the hollowed giant oak trunk base & press [E] to finish your Basic House!', 5.0);
@@ -2256,6 +2533,52 @@ export class ClearingScene implements Scene {
       return;
     }
 
+    if (id === 'mailbox') {
+      if (this.interior !== 'none') {
+        this.showToast('Step outside into the clearing to set up your Village Mailbox!');
+        return;
+      }
+      if (this.mailboxPlaced) {
+        this.showToast('You already placed a Village Mailbox! Stand near it & press [Q] to move it or [X] to destroy it.', 4.5);
+        return;
+      }
+      if (!this.inventory.remove('mailbox', 1)) return;
+      let mbX = this.player.x;
+      let mbY = this.player.y + 4;
+      if (!isWalkable(mbX, mbY, false, this.getActiveHouseBlockers())) {
+        mbX = this.player.x;
+        mbY = this.player.y;
+      }
+      this.props.push({
+        id: 'clearing_mailbox',
+        kind: 'mailbox',
+        textureKey: 'mailbox',
+        x: mbX,
+        y: mbY,
+        displayHeight: 112,
+        charges: 1,
+        maxCharges: 1,
+        respawnTimer: 0,
+        label: 'Village Mailbox'
+      });
+      this.mailboxPlaced = true;
+      this.mailboxPos = { x: mbX, y: mbY };
+      this.spawnLeafDust(mbX, mbY);
+      this.app.audio.playCraftSuccess();
+      this.buildHotspots();
+      // Immediately check if any future neighbor is ready to mail you a letter for tomorrow!
+      const newMail = this.schedulePendingMailForToday(false);
+      if (newMail.length > 0) {
+        this.showToast(
+          `📬 Set up your Village Mailbox! A letter from ${newMail.join(' & ')} already fluttered inside — press [E] to read!`,
+          6.8
+        );
+      } else {
+        this.showToast('📬 Set up your Village Mailbox! [E] Check Mail • [Q] Pick up • [X] Destroy.', 5.0);
+      }
+      return;
+    }
+
     if (id === 'campfire') {
       if (this.interior !== 'none') {
         this.showToast('Step outside into the clearing to light your Campfire!');
@@ -2268,7 +2591,7 @@ export class ClearingScene implements Scene {
       if (!this.inventory.remove('campfire', 1)) return;
       let fireX = this.player.x;
       let fireY = this.player.y + 6;
-      if (!isWalkable(fireX, fireY, false)) {
+      if (!isWalkable(fireX, fireY, false, this.getActiveHouseBlockers())) {
         fireX = this.player.x;
         fireY = this.player.y;
       }
@@ -2302,7 +2625,7 @@ export class ClearingScene implements Scene {
       }
       let tentX = this.player.x;
       let tentY = this.player.y - 6;
-      if (!isWalkable(tentX, tentY, false)) {
+      if (!isWalkable(tentX, tentY, false, this.getActiveHouseBlockers())) {
         tentX = this.player.x;
         tentY = this.player.y;
       }
@@ -2412,6 +2735,9 @@ export class ClearingScene implements Scene {
     if (activeSlot && activeSlot.id === 'campfire' && !this.campfirePos) {
       return 'Press [E] to light your Campfire here!';
     }
+    if (activeSlot && activeSlot.id === 'mailbox' && !this.mailboxPlaced) {
+      return 'Press [E] to set up your Village Mailbox here!';
+    }
 
     const spot = this.findNearestHotspot();
     if (spot && spot.id === 'claud_clearing') {
@@ -2518,6 +2844,43 @@ export class ClearingScene implements Scene {
         });
       }
 
+      // Built villager cottages (Florin by Lake, Chestnut & Poppyseed right of Florin, Thorne under Sweetpea's Post)
+      for (const hid of this.builtHouses) {
+        const house = VILLAGER_HOUSES[hid];
+        if (
+          Math.abs(house.x - this.camX) > halfW + 340 ||
+          house.y < this.camY - halfH - 80 ||
+          house.y - house.displayHeight > this.camY + halfH + 80
+        ) {
+          continue;
+        }
+        drawList.push({
+          ySort: house.y,
+          draw: () => {
+            const hTex = this.app.getTexture(house.textureKey);
+            if (!hTex) return;
+            const dh = house.displayHeight;
+            const dw = (hTex.width / hTex.height) * dh;
+            ctx.drawImage(hTex, house.x - dw / 2, house.y - dh + 16, dw, dh);
+
+            // Gentle rising hearth woodsmoke from the cottage chimney
+            ctx.save();
+            for (let p = 0; p < 3; p++) {
+              const phase = (this.sceneTime * 0.42 + p * 0.33 + (hid === 'poppyseed' ? 0.2 : hid === 'thorne' ? 0.5 : 0)) % 1;
+              const sx = house.x + house.chimneyOffsetX + Math.sin(phase * 4.5 + p) * 10 + phase * 14;
+              const sy = house.y + house.chimneyOffsetY - phase * 58;
+              const sr = 6 + phase * 13;
+              ctx.globalAlpha = Math.sin(phase * Math.PI) * 0.34;
+              ctx.fillStyle = '#f3ebdc';
+              ctx.beginPath();
+              ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+        });
+      }
+
       // Claud visiting the Home Clearing during Chapter 2: Winter
       if (this.claudVisitingClearing) {
         const claudTex = this.app.getTexture('npc_claud');
@@ -2548,6 +2911,26 @@ export class ClearingScene implements Scene {
               this.renderCampfireGlow(ctx, prop.x, prop.y - 26);
             }
             this.renderProp(ctx, prop);
+            if (prop.kind === 'mailbox' && this.getUnreadMailCount() > 0) {
+              const bob = Math.sin(this.sceneTime * 4.5) * 4;
+              ctx.save();
+              ctx.font = '700 12px "Lora", Georgia, serif';
+              const badgeTxt = '📬 NEW MAIL!';
+              const bw = ctx.measureText(badgeTxt).width + 18;
+              const bx = prop.x - bw / 2;
+              const by = prop.y - prop.displayHeight - 30 + bob;
+              ctx.fillStyle = '#b52e20';
+              ctx.strokeStyle = '#fff5df';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.roundRect(bx, by, bw, 23, 7);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = '#fff8ea';
+              ctx.textAlign = 'center';
+              ctx.fillText(badgeTxt, prop.x, by + 15.5);
+              ctx.restore();
+            }
           }
         });
       }
@@ -2606,7 +2989,8 @@ export class ClearingScene implements Scene {
           spot.id === 'oak_tree_base' ||
           spot.id === 'mailbox' ||
           spot.id === 'sweetpea' ||
-          spot.id.startsWith('villager_'))
+          spot.id.startsWith('villager_') ||
+          spot.id.startsWith('house_'))
       ) {
         let label = spot.badge;
         if (spot.id === 'oak_tree_base') {
@@ -2615,8 +2999,11 @@ export class ClearingScene implements Scene {
             : this.treeHollowed
               ? this.inventory.count('flimsy_door') > 0 ? '[E] Fit Door' : 'Needs Flimsy Door'
               : '[E] Dig Oak Base';
+        } else if (spot.id === 'mailbox' && this.getUnreadMailCount() > 0) {
+          label = '[E] Read New Mail • [Q] Move • [X] Destroy';
         }
-        this.renderInteractBadge(ctx, spot.x, spot.y - 135, label);
+        const yOff = spot.id.startsWith('house_') ? 170 : spot.id === 'mailbox' ? 148 : 135;
+        this.renderInteractBadge(ctx, spot.x, spot.y - yOff, label);
       } else if (near && !this.sparrow.isFlying) {
         const nearLabel =
           near.kind === 'tent'
@@ -2647,7 +3034,7 @@ export class ClearingScene implements Scene {
     const isCold = this.timeSystem.isWinter() && this.interior === 'none' && !nearFire && !wearingCloak;
     const isWarm = nearFire || wearingCloak || this.interior === 'house' || this.interior === 'boot';
 
-    // 8. Dual Storybook Parchment HUD & Bag/Crafting/Storage/Shop Interface
+    // 8. Dual Storybook Parchment HUD & Bag/Crafting/Storage/Shop/Mailbox Interface
     this.hud.render(ctx, {
       acornHealth: this.player.health,
       acornMaxHealth: this.player.maxHealth,
@@ -2683,6 +3070,10 @@ export class ClearingScene implements Scene {
       basicHouseBuilt: this.basicHouseBuilt,
       campfireBuilt: !!this.campfirePos,
       mailboxPlaced: this.mailboxPlaced,
+      unreadMailCount: this.getUnreadMailCount(),
+      mailLetters: this.getMailLetterViews(),
+      sweetpeaVisitingToday: this.sweetpeaVisitingToday,
+      daysUntilSweetpea: this.getDaysUntilSweetpea(),
       contextPrompt: this.computeContextPrompt(),
       toastMessage: this.toastMessage
     });
@@ -2710,7 +3101,9 @@ export class ClearingScene implements Scene {
         playerY: this.interior === 'none' ? this.player.y : this.savedOutdoorPos.y,
         tent: this.tentPos,
         discovered: this.discovered,
-        sweetpeaArrived: this.storyFlags.sweetpeaArrived,
+        sweetpeaArrived: this.sweetpeaVisitingToday,
+        sweetpeaEverVisited: this.sweetpeaEverVisited,
+        builtHouses: Array.from(this.builtHouses),
         time: this.sceneTime
       }
     });
@@ -3176,6 +3569,16 @@ export class ClearingScene implements Scene {
 
   private renderGroundShadows(ctx: CanvasRenderingContext2D): void {
     const isWinter = this.timeSystem.isWinter();
+
+    // Soft ground shadows underneath built villager cottages
+    for (const hid of this.builtHouses) {
+      const h = VILLAGER_HOUSES[hid];
+      ctx.fillStyle = 'rgba(28, 17, 8, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(h.x, h.y + 4, 162, 46, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Props soft ink-wash shadows
     for (const prop of this.props) {
       if (prop.kind === 'forage' && (prop.charges <= 0 || (isWinter && prop.winterDormant))) continue;

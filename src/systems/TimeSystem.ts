@@ -45,6 +45,11 @@ export class TimeSystem {
     }
   }
 
+  /** Monotonic 1-indexed day counter across all months/seasons (Fall Day 1 = 1, Winter Day 1 = 16, etc.). */
+  public getTotalDay(): number {
+    return (this.month - 1) * DAYS_PER_MONTH + this.day;
+  }
+
   public getSeason(): Season {
     return SEASONS[(this.month - 1) % SEASONS.length];
   }

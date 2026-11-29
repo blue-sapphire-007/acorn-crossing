@@ -65,6 +65,18 @@ export const PHASE1_RECIPES: CraftingRecipe[] = [
       { id: 'rough_blanket', required: 1 },
       { id: 'leaf', required: 2 }
     ]
+  },
+  {
+    id: 'village_mailbox',
+    name: 'Village Mailbox',
+    outputId: 'mailbox',
+    outputCount: 1,
+    description: 'Place outdoors in your clearing! Nobody can move in until you make a Mailbox — travelers mail you the day before they come.',
+    ingredients: [
+      { id: 'stick', required: 5 },
+      { id: 'leaf', required: 4 },
+      { id: 'grass', required: 2 }
+    ]
   }
 ];
 

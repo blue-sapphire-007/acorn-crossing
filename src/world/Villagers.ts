@@ -12,7 +12,7 @@ export type VillagerId =
   | 'cicada'
   | 'twig';
 
-export type ArrivalWave = 'start' | 'chapter2' | 'sweetpea' | 'post_sweetpea';
+export type ArrivalWave = 'start' | 'florin_family' | 'sweetpea' | 'poppyseed_house' | 'thorne_house';
 
 export interface VillagerDef {
   id: VillagerId;
@@ -27,10 +27,14 @@ export interface VillagerDef {
   dialogue: string[];
 }
 
-const HOME_X = CELL_W;
-const HOME_Y = CELL_H;
+const LAKE_X = 0;
+const LAKE_Y = 0;
+const NORTH_MEADOW_X = CELL_W;
+const NORTH_MEADOW_Y = 0;
 const POST_X = CELL_W * 2;
-const POST_Y = CELL_H;
+const POST_Y = 0;
+const EAST_MEADOW_X = CELL_W * 2;
+const EAST_MEADOW_Y = CELL_H;
 const BOOT_X = 0;
 const BOOT_Y = CELL_H * 2;
 
@@ -56,19 +60,19 @@ export const VILLAGERS: VillagerDef[] = [
     name: 'Florin',
     role: 'Fisher',
     textureKey: 'npc_florin',
-    arrivalWave: 'chapter2',
-    x: HOME_X + 492,
-    y: HOME_Y + 525,
+    arrivalWave: 'florin_family',
+    x: LAKE_X + 1095,
+    y: LAKE_Y + 738,
     displayHeight: 116,
     bioLines: [
       'Fisher from Pineknot River & husband',
-      'of Chrysanthemum. Father of Poppyseed',
-      'and Cliff. Moves in during Chapter 2.'
+      'of Chrysanthemum. Lives in a cozy',
+      'lakeside cottage by Pinecone Lake.'
     ],
     dialogue: [
-      'Florin: "Fine day for a cast! Back on Pineknot River I used to catch minnows big as pinecones."',
-      'Florin: "Chrysanthemum, Cliff, and I love your clearing — it’s already feeling like a real village!"',
-      'Florin: "Once a few more folks settle in, I bet Sweetpea the traveling merchant will start stopping by."'
+      'Florin: "Fine day for a cast! We built our family cottage right here on the shore of Pinecone Lake."',
+      'Florin: "Thanks for setting up that Mailbox — it let us write ahead before we moved in!"',
+      'Florin: "Now that our family lives by the lake, watch your Mailbox for a letter from Sweetpea!"'
     ]
   },
   {
@@ -76,19 +80,19 @@ export const VILLAGERS: VillagerDef[] = [
     name: 'Chrysanthemum',
     role: 'Farmer',
     textureKey: 'npc_chrysanthemum',
-    arrivalWave: 'chapter2',
-    x: HOME_X + 612,
-    y: HOME_Y + 538,
+    arrivalWave: 'florin_family',
+    x: LAKE_X + 1228,
+    y: LAKE_Y + 778,
     displayHeight: 114,
     bioLines: [
       "Farmer and Florin's wife, mother of",
-      'Poppyseed and Cliff. Moves to your',
-      'clearing with family in Chapter 2.'
+      'Poppyseed and Cliff. Lives with her',
+      'family by Pinecone Lake.'
     ],
     dialogue: [
-      'Chrysanthemum: "Hello, little sprout! Even in the frost, good soil remembers the warmth of spring."',
-      'Chrysanthemum: "I brought extra berries and seeds from our old farm — take a few whenever you visit!"',
-      'Chrysanthemum: "Our daughter Poppyseed will adore this meadow once she and Chestnut move in."'
+      'Chrysanthemum: "Hello, little sprout! The soil by Pinecone Lake is wonderful for my herb boxes."',
+      'Chrysanthemum: "I brought extra berries from our old farm — take a few whenever you visit our cottage!"',
+      'Chrysanthemum: "Our daughter Poppyseed wants to build in the sunny clearing just right of our house!"'
     ]
   },
   {
@@ -96,14 +100,14 @@ export const VILLAGERS: VillagerDef[] = [
     name: 'Cliff',
     role: 'Animal Tamer',
     textureKey: 'npc_cliff',
-    arrivalWave: 'chapter2',
-    x: HOME_X + 548,
-    y: HOME_Y + 592,
+    arrivalWave: 'florin_family',
+    x: LAKE_X + 1432,
+    y: LAKE_Y + 754,
     displayHeight: 108,
     bioLines: [
       'Dreams of becoming the best animal',
-      'tamer in the world. Lives with Florin',
-      '& Chrysanthemum. Trade with him for pets!'
+      'tamer in the world. Lives at Florin’s',
+      'lakeside cottage; trades tamed pets!'
     ],
     dialogue: [
       'Cliff: "Hey! I’m Cliff — future world’s greatest animal tamer! Maple Leaf has amazing wing form!"',
@@ -117,17 +121,17 @@ export const VILLAGERS: VillagerDef[] = [
     role: 'Traveling Merchant',
     textureKey: 'npc_sweetpea',
     arrivalWave: 'sweetpea',
-    x: POST_X + 865,
-    y: POST_Y + 515,
+    x: POST_X + 1215,
+    y: POST_Y + 640,
     displayHeight: 116,
     bioLines: [
-      'Traveling merchant who visits weekly',
-      'once 3–5 villagers live here. Buys &',
-      'sells goods for gold coins!'
+      'Traveling merchant who visits once',
+      'every 5 days (mails the day before!).',
+      'Buys & sells goods for gold coins.'
     ],
     dialogue: [
       'Sweetpea: "Welcome to Sweetpea’s Traveling Post! What a cozy little village you’re building!"',
-      'Sweetpea: "I travel through every week to buy your extras and stock you up for the seasons ahead."'
+      'Sweetpea: "I visit once every 5 days — always check your Mailbox the day before I roll into town!"'
     ]
   },
   {
@@ -135,19 +139,19 @@ export const VILLAGERS: VillagerDef[] = [
     name: 'Poppyseed',
     role: 'Gardener',
     textureKey: 'npc_poppyseed',
-    arrivalWave: 'post_sweetpea',
-    x: HOME_X + 868,
-    y: HOME_Y + 756,
+    arrivalWave: 'poppyseed_house',
+    x: NORTH_MEADOW_X + 755,
+    y: NORTH_MEADOW_Y + 565,
     displayHeight: 112,
     bioLines: [
       'Gardener who loves everything flower-',
-      'related. Daughter of Florin & Chrysanthemum;',
-      'moves in with Chestnut after Sweetpea visits.'
+      'related. Lives with Chestnut in the',
+      "clearing just right of Florin's house."
     ],
     dialogue: [
-      'Poppyseed: "Oh, look at these wildflowers! Chestnut and I hurried over as soon as Sweetpea told us about you!"',
-      'Poppyseed: "Mom and Dad are right across the clearing — having the whole family together is a dream!"',
-      'Poppyseed: "I’m planting daisies all along the south path so travelers can smell our village from afar."'
+      'Poppyseed: "Oh, look at our flower cottage! It’s right in the sunny clearing east of Mom and Dad’s lakeside house!"',
+      'Poppyseed: "Glad our letter reached your Mailbox in time! I’m planting daisies all around our porch."',
+      'Poppyseed: "Drop by anytime — Chestnut hangs his lantern out front so you can spot us from the sky!"'
     ]
   },
   {
@@ -155,19 +159,19 @@ export const VILLAGERS: VillagerDef[] = [
     name: 'Chestnut',
     role: 'Adventurer',
     textureKey: 'npc_chestnut',
-    arrivalWave: 'post_sweetpea',
-    x: HOME_X + 948,
-    y: HOME_Y + 742,
+    arrivalWave: 'poppyseed_house',
+    x: NORTH_MEADOW_X + 1005,
+    y: NORTH_MEADOW_Y + 558,
     displayHeight: 114,
     bioLines: [
       "Adventurer and Poppyseed's boyfriend.",
-      'Decided to move to your village right',
-      "after Sweetpea's first visit."
+      'Lives with Poppyseed in the meadow',
+      "clearing to the right of Florin's house."
     ],
     dialogue: [
-      'Chestnut: "A fellow explorer! Sweetpea said an acorn flew out of Valley Oak Metropolis to start a settlement!"',
-      'Chestnut: "Poppyseed and I couldn’t resist joining. Fly Maple Leaf high to clear the fog around every meadow!"',
-      'Chestnut: "Watch out when spring warms up — big squirrels roam the woods early in the morning."'
+      'Chestnut: "A fellow explorer! Sweetpea told us an acorn flew out of Valley Oak Metropolis to start a village!"',
+      'Chestnut: "Our cottage sits right between Pinecone Lake and Sweetpea’s Post — perfect basecamp for adventures!"',
+      'Chestnut: "Fly Maple Leaf high to clear the fog around every meadow and spot all our cottages on your map!"'
     ]
   },
   {
@@ -175,19 +179,19 @@ export const VILLAGERS: VillagerDef[] = [
     name: 'Mistress Thorne',
     role: 'Seamstress',
     textureKey: 'npc_thorne',
-    arrivalWave: 'post_sweetpea',
-    x: HOME_X + 1225,
-    y: HOME_Y + 725,
+    arrivalWave: 'thorne_house',
+    x: EAST_MEADOW_X + 755,
+    y: EAST_MEADOW_Y + 568,
     displayHeight: 118,
     bioLines: [
       'Mother of Lady Cicada & Twig. Skilled',
-      'seamstress from the bustling city who',
-      'moved here after Sweetpea visited.'
+      'seamstress living in the clearing',
+      "just under Sweetpea's Traveling Post."
     ],
     dialogue: [
-      'Mistress Thorne: "What peaceful woodland air — a welcome change from the bustling city."',
+      'Mistress Thorne: "What a lovely clearing just south of Sweetpea’s Post — easy to pick up fresh cloth every 5 days!"',
       'Mistress Thorne: "Lady Cicada and I drafted a pattern for a Warm Crimson Cloak — craft it in [Tab] to block winter cold!"',
-      'Mistress Thorne: "My son Twig is already foraging for herbs and berries to cook up a storm."'
+      'Mistress Thorne: "My son Twig already has our stone chimney smoking with a kettle of berry stew."'
     ]
   },
   {
@@ -195,19 +199,19 @@ export const VILLAGERS: VillagerDef[] = [
     name: 'Lady Cicada',
     role: 'Clothing Designer',
     textureKey: 'npc_cicada',
-    arrivalWave: 'post_sweetpea',
-    x: HOME_X + 1312,
-    y: HOME_Y + 708,
+    arrivalWave: 'thorne_house',
+    x: EAST_MEADOW_X + 898,
+    y: EAST_MEADOW_Y + 586,
     displayHeight: 116,
     bioLines: [
       "Thorne's older daughter & Twig's older",
-      'sister. Designs beautiful clothes with',
-      'her mom; moved in after Sweetpea visited.'
+      'sister. Designs fine woodland clothes',
+      "at Thorne's cottage under Sweetpea's Post."
     ],
     dialogue: [
-      'Lady Cicada: "Darling, that acorn cap is simply iconic — add a fur-trimmed crimson cloak and you’ll be unstoppable!"',
+      'Lady Cicada: "Darling, that acorn cap is iconic — add a fur-trimmed crimson cloak and you’ll be unstoppable!"',
       'Lady Cicada: "Mother and I unlocked the Warm Crimson Cloak recipe in your Crafting Journal [Tab]!"',
-      'Lady Cicada: "Every villager here has such charming style — I’m sketching outfits for the whole clearing."'
+      'Lady Cicada: "Do stop by our crimson-awning atelier whenever you stroll south from Sweetpea’s Post."'
     ]
   },
   {
@@ -215,17 +219,17 @@ export const VILLAGERS: VillagerDef[] = [
     name: 'Twig',
     role: 'Aspiring Chef',
     textureKey: 'npc_twig',
-    arrivalWave: 'post_sweetpea',
-    x: HOME_X + 1272,
-    y: HOME_Y + 788,
+    arrivalWave: 'thorne_house',
+    x: EAST_MEADOW_X + 1012,
+    y: EAST_MEADOW_Y + 558,
     displayHeight: 110,
     bioLines: [
       "Cicada's younger brother & Thorne's son.",
-      'Dreams of becoming a chef; collects herbs',
-      '& berries and teaches cooking recipes.'
+      'Aspiring chef cooking up berry stew at',
+      "Thorne's cottage under Sweetpea's Post."
     ],
     dialogue: [
-      'Twig: "Ooh, fresh mushrooms and woodland berries! I’m Twig — I’m going to be the best chef in Acornacopia!"',
+      'Twig: "Ooh, fresh mushrooms and woodland berries! Welcome to Thorne’s Cottage — I’m Twig, future master chef!"',
       'Twig: "I taught you my Berry & Herb Stew recipe in [Tab]! Cook 2 Berries, 1 Mushroom & 1 Pine Needle by a Campfire!"',
       'Twig: "Next up I want to invent pinecone pancakes… once I figure out how to crack a pinecone."'
     ]

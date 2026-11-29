@@ -39,8 +39,76 @@ export const WORLD_CELLS: WorldCell[] = [
 const cellOrigin = (col: number, row: number) => ({ x: col * CELL_W, y: row * CELL_H });
 const HOME = cellOrigin(1, 1);
 const LAKE = cellOrigin(0, 0);
+const NORTH_MEADOW = cellOrigin(1, 0);
 const POST = cellOrigin(2, 0);
+const EAST_MEADOW = cellOrigin(2, 1);
 const BOOT = cellOrigin(0, 2);
+
+export type VillagerHouseId = 'florin' | 'poppyseed' | 'thorne';
+
+export interface VillagerHouseDef {
+  id: VillagerHouseId;
+  name: string;
+  mapLabel: string;
+  textureKey: string;
+  x: number;
+  y: number;
+  displayHeight: number;
+  blocker: Blocker;
+  doorX: number;
+  doorY: number;
+  chimneyOffsetX: number;
+  chimneyOffsetY: number;
+  knockToast: string;
+}
+
+export const VILLAGER_HOUSES: Record<VillagerHouseId, VillagerHouseDef> = {
+  florin: {
+    id: 'florin',
+    name: "Florin's Family Cottage",
+    mapLabel: "Florin's",
+    textureKey: 'house_florin',
+    x: LAKE.x + 1290,
+    y: LAKE.y + 700,
+    displayHeight: 285,
+    blocker: { kind: 'ellipse', cx: LAKE.x + 1290, cy: LAKE.y + 625, rx: 145, ry: 72 },
+    doorX: LAKE.x + 1260,
+    doorY: LAKE.y + 716,
+    chimneyOffsetX: 98,
+    chimneyOffsetY: -265,
+    knockToast: "Florin's Lakeside Cottage — smells like pinewood smoke, river herbs & fresh berries! Home of Florin, Chrysanthemum & Cliff."
+  },
+  poppyseed: {
+    id: 'poppyseed',
+    name: "Chestnut & Poppyseed's Cottage",
+    mapLabel: 'Poppyseed & Chestnut',
+    textureKey: 'house_poppyseed',
+    x: NORTH_MEADOW.x + 880,
+    y: NORTH_MEADOW.y + 490,
+    displayHeight: 288,
+    blocker: { kind: 'ellipse', cx: NORTH_MEADOW.x + 880, cy: NORTH_MEADOW.y + 415, rx: 142, ry: 72 },
+    doorX: NORTH_MEADOW.x + 880,
+    doorY: NORTH_MEADOW.y + 508,
+    chimneyOffsetX: -94,
+    chimneyOffsetY: -262,
+    knockToast: "Chestnut & Poppyseed's Flower Cottage — wildflower petals line the windowsill and adventure maps cover the table!"
+  },
+  thorne: {
+    id: 'thorne',
+    name: "Mistress Thorne's Cottage",
+    mapLabel: "Thorne's",
+    textureKey: 'house_thorne',
+    x: EAST_MEADOW.x + 880,
+    y: EAST_MEADOW.y + 495,
+    displayHeight: 300,
+    blocker: { kind: 'ellipse', cx: EAST_MEADOW.x + 880, cy: EAST_MEADOW.y + 418, rx: 145, ry: 72 },
+    doorX: EAST_MEADOW.x + 838,
+    doorY: EAST_MEADOW.y + 512,
+    chimneyOffsetX: 102,
+    chimneyOffsetY: -286,
+    knockToast: "Mistress Thorne's Tailor & Kitchen Cottage — crimson velvet bolts hang beside Twig's simmering berry stew kettle!"
+  }
+};
 
 export interface Landmark {
   id: Exclude<ZoneId, 'meadow'>;
@@ -86,11 +154,14 @@ export function pointInBlocker(x: number, y: number, b: Blocker): boolean {
   return dx * dx + dy * dy <= 1;
 }
 
-export function isWalkable(x: number, y: number, flying: boolean): boolean {
+export function isWalkable(x: number, y: number, flying: boolean, extraBlockers?: readonly Blocker[]): boolean {
   const m = flying ? FLY_MARGIN : WALK_MARGIN;
   if (x < m.left || x > WORLD_W - m.right || y < m.top || y > WORLD_H - m.bottom) return false;
   if (flying) return true;
   for (const b of BLOCKERS) if (pointInBlocker(x, y, b)) return false;
+  if (extraBlockers) {
+    for (const b of extraBlockers) if (pointInBlocker(x, y, b)) return false;
+  }
   return true;
 }
 
@@ -103,7 +174,7 @@ export const POINTS = {
   mailboxSpot: { x: HOME.x + 655, y: HOME.y + 605 },
   claud: { x: BOOT.x + 1235, y: BOOT.y + 610 },
   bootDoor: { x: BOOT.x + 1110, y: BOOT.y + 560 },
-  lakeShore: { x: LAKE.x + 1120, y: LAKE.y + 690 },
+  lakeShore: { x: LAKE.x + 905, y: LAKE.y + 735 },
   postSign: { x: POST.x + 755, y: POST.y + 660 },
   wagon: { x: POST.x + 985, y: POST.y + 560 },
   sweetpea: { x: POST.x + 1215, y: POST.y + 640 }
@@ -134,7 +205,10 @@ export interface SpawnSpec {
 export function generateZoneSpawns(seed: number = 20261126): SpawnSpec[] {
   const rnd = seededRandom(seed);
   const out: SpawnSpec[] = [];
-  const avoid: { x: number; y: number; r: number }[] = Object.values(POINTS).map((p) => ({ ...p, r: 170 }));
+  const avoid: { x: number; y: number; r: number }[] = [
+    ...Object.values(POINTS).map((p) => ({ ...p, r: 170 })),
+    ...Object.values(VILLAGER_HOUSES).map((h) => ({ x: h.x, y: h.y - 40, r: 270 }))
+  ];
 
   const tryPlace = (cell: WorldCell, make: (x: number, y: number) => SpawnSpec): void => {
     const o = cellOrigin(cell.col, cell.row);

@@ -244,17 +244,21 @@ export class NotebookModal {
         const hint =
           v.id === 'claud'
             ? ['Explore the south-west woods', 'to meet Claud at his rubber boot.']
-            : v.arrivalWave === 'chapter2'
+            : v.arrivalWave === 'florin_family'
               ? isHere
-                ? ['Now living in your clearing!', 'Walk over and press [E] to meet.']
-                : ['Moves to your village during', 'Chapter 2 (Winter).']
+                ? ['Moved into their lakeside cottage', 'by Pinecone Lake (north-west)!']
+                : ['Craft & place a Mailbox [Tab] —', 'they will mail you the day before!']
               : v.arrivalWave === 'sweetpea'
                 ? isHere
-                  ? ["Visiting Sweetpea's Traveling Post!", 'Head east to trade & meet her.']
-                  : ['Visits weekly once 3+ villagers', 'settle in your clearing.']
-                : isHere
-                  ? ['Now living in your village!', 'Explore your clearing to meet.']
-                  : ["Moves to your village after", "Sweetpea's first visit."];
+                  ? ["Visiting Sweetpea's Post today!", 'Head north-east to buy & sell.']
+                  : ['Visits once every 5 days after', 'mailing your Mailbox the day before.']
+                : v.arrivalWave === 'poppyseed_house'
+                  ? isHere
+                    ? ['Living in the sunny clearing', "to the right of Florin's house!"]
+                    : ["Mails your Mailbox after Sweetpea's", 'first visit to the village.']
+                  : isHere
+                    ? ['Living in Thorne’s Cottage in the', "clearing under Sweetpea's Post!"]
+                    : ['Mails your Mailbox once Chestnut', '& Poppyseed settle in.'];
         return {
           unlocked: isMet,
           texKey: v.textureKey,

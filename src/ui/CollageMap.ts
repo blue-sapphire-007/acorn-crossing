@@ -1,6 +1,7 @@
 import type { GameApp } from '../engine/GameApp.ts';
 import type { FogOfWar } from '../systems/FogOfWar.ts';
-import { WORLD_W, WORLD_H, LANDMARKS, seededRandom, isWalkable } from '../world/WorldLayout.ts';
+import { WORLD_W, WORLD_H, LANDMARKS, VILLAGER_HOUSES, seededRandom, isWalkable } from '../world/WorldLayout.ts';
+import type { VillagerHouseId } from '../world/WorldLayout.ts';
 
 export interface CollageMapState {
   fog: FogOfWar;
@@ -9,6 +10,8 @@ export interface CollageMapState {
   tent: { x: number; y: number } | null;
   discovered: Set<string>;
   sweetpeaArrived: boolean;
+  sweetpeaEverVisited?: boolean;
+  builtHouses?: VillagerHouseId[];
   time: number;
 }
 
@@ -94,6 +97,7 @@ export class CollageMap {
       const wx = rnd() * WORLD_W;
       const wy = rnd() * WORLD_H;
       if (LANDMARKS.some((l) => Math.hypot(l.x - wx, (l.y - wy) * 1.4) < 560)) continue;
+      if (Object.values(VILLAGER_HOUSES).some((h) => Math.hypot(h.x - wx, (h.y - wy) * 1.4) < 420)) continue;
       if (!isWalkable(wx, wy, false) && wx > 200 && wy > 250 && wx < WORLD_W - 200 && wy < WORLD_H - 150) continue;
       const pp = this.toPaper(wx, wy);
       if (this.trees.some((t) => Math.hypot(t.x - pp.x, t.y - pp.y) < 62)) continue;
@@ -348,7 +352,15 @@ export class CollageMap {
           ctx.ellipse(p.x, p.y, 34, 16, 0, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
-          this.drawLabel(ctx, 'wagon tracks?', p.x, p.y + 36, -0.05, 16, '#e8dcc0');
+          this.drawLabel(
+            ctx,
+            s.sweetpeaEverVisited ? "Sweetpea's Post (every 5d)" : 'wagon tracks?',
+            p.x,
+            p.y + 36,
+            -0.05,
+            15,
+            '#e8dcc0'
+          );
         }
         continue;
       }
@@ -364,6 +376,18 @@ export class CollageMap {
         this.drawCutout(ctx, 'map_boot', p.x, p.y, 84, -0.07);
         this.drawTape(ctx, p.x + 34, p.y - 38, 40, 12, 0.5);
         this.drawLabel(ctx, lm.mapLabel, p.x, p.y + 58, 0.04, 18);
+      }
+    }
+
+    // Villager cottage cutouts (shown once built; fog paper masks undiscovered clearings)
+    if (s.builtHouses && s.builtHouses.length > 0) {
+      for (const hid of s.builtHouses) {
+        const h = VILLAGER_HOUSES[hid];
+        const hp = this.toPaper(h.x, h.y - 45);
+        const rot = hid === 'florin' ? 0.04 : hid === 'poppyseed' ? -0.05 : 0.03;
+        this.drawCutout(ctx, h.textureKey, hp.x, hp.y, 64, rot);
+        this.drawTape(ctx, hp.x - 20, hp.y - 30, 32, 10, -0.45);
+        this.drawLabel(ctx, h.mapLabel, hp.x, hp.y + 42, -rot * 0.5, 14, '#f7ecd4');
       }
     }
 

@@ -11,7 +11,17 @@ export type PlaceableItemId =
   | 'big_box'
   | 'campfire'
   | 'flimsy_door'
-  | 'flimsy_shovel';
+  | 'flimsy_shovel'
+  | 'mailbox';
+
+export interface MailboxLetterView {
+  id: string;
+  sender: string;
+  subject: string;
+  body: string;
+  arrivesTomorrow: boolean;
+  read: boolean;
+}
 
 export interface ShopOffer {
   id: ItemId;
@@ -83,6 +93,10 @@ export interface HudState {
   basicHouseBuilt: boolean;
   campfireBuilt: boolean;
   mailboxPlaced: boolean;
+  unreadMailCount: number;
+  mailLetters: MailboxLetterView[];
+  sweetpeaVisitingToday: boolean;
+  daysUntilSweetpea: number | null;
   contextPrompt: string;
   toastMessage: string;
 }
@@ -94,6 +108,7 @@ export class StorybookHUD {
 
   public bagOpen: boolean = false;
   public shopOpen: boolean = false;
+  public mailboxOpen: boolean = false;
   public selectedBagSlot: number = 0;
   public confirmDestroySlot: number | null = null;
   public selectedRecipeIndex: number = 0;
@@ -145,6 +160,13 @@ export class StorybookHUD {
       onDestroySlot?: (slotIndex: number) => void;
     }
   ): boolean {
+    if (this.mailboxOpen) {
+      const closeBtn = { x: 938, y: 112, w: 32, h: 32 };
+      if (this.inRect(px, py, closeBtn) || px < 300 || px > 980 || py < 100 || py > 565) {
+        this.mailboxOpen = false;
+      }
+      return true;
+    }
     if (this.shopOpen) {
       return this.handleShopClick(px, py, callbacks.onShopBuy, callbacks.onShopSell);
     }
@@ -257,7 +279,8 @@ export class StorybookHUD {
           slot.id === 'big_box' ||
           slot.id === 'campfire' ||
           slot.id === 'flimsy_door' ||
-          slot.id === 'flimsy_shovel'
+          slot.id === 'flimsy_shovel' ||
+          slot.id === 'mailbox'
         ) {
           this.bagOpen = false;
           callbacks.onPlaceItem(slot.id);
@@ -479,7 +502,12 @@ export class StorybookHUD {
       this.renderShopModal(ctx, state.coins);
     }
 
-    // 10. Toast notification (always visible above modal scrim, below modal box)
+    // 10. Village Mailbox Letters Modal
+    if (this.mailboxOpen) {
+      this.renderMailboxModal(ctx, state);
+    }
+
+    // 11. Toast notification (always visible above modal scrim, below modal box)
     if (state.toastMessage) {
       this.renderPromptBanner(ctx, state.toastMessage, true);
     }
@@ -670,7 +698,11 @@ export class StorybookHUD {
     const hasBagKit = this.inventory.count('sleeping_bag') > 0;
 
     let goalText = `Tent: ${Math.min(5, sticks)}/5 Sticks • ${Math.min(8, leaves)}/8 Leaves • ${Math.min(2, grass)}/2 Grass`;
-    if (state.chapter === 2) {
+    if (state.unreadMailCount > 0) {
+      goalText = `📬 You have ${state.unreadMailCount} new letter${state.unreadMailCount > 1 ? 's' : ''}! Check your Mailbox [E]!`;
+    } else if (state.sweetpeaVisitingToday) {
+      goalText = "🛒 Sweetpea's Traveling Post is open today (north-east)! Visits every 5 days.";
+    } else if (state.chapter === 2) {
       if (state.claudVisitingClearing && !state.claudChapter2Gifted) {
         goalText = '❄ Claud is visiting your clearing! Talk to him [E].';
       } else if (!state.treeHollowed) {
@@ -681,17 +713,27 @@ export class StorybookHUD {
           : 'Craft a Flimsy Door (10 Sticks, 5 Grass) for your Basic House!';
       } else if (!state.campfireBuilt) {
         goalText = '✓ Basic House built! Craft a Campfire (10 Stone, 6 Sticks) for warmth.';
+      } else if (!state.mailboxPlaced) {
+        goalText = 'Craft & place a Village Mailbox [Tab] so neighbors can mail you!';
       } else {
-        goalText = '✓ Oak House & Campfire ready! Stay warm & grill mushrooms.';
+        goalText = '✓ Oak House & Mailbox ready! Check mail for incoming neighbors.';
       }
     } else if (state.chapter >= 3) {
       goalText = state.mailboxPlaced
-        ? '✓ Mailbox placed! Check for letters & visit Sweetpea weekly.'
-        : 'Visit Claud to talk about starting a village!';
+        ? state.daysUntilSweetpea !== null
+          ? `✓ Mailbox placed! Sweetpea visits again in ${state.daysUntilSweetpea} day${state.daysUntilSweetpea === 1 ? '' : 's'}.`
+          : '✓ Mailbox placed! Check letters [E] as neighbors move into the woods.'
+        : 'Craft & place a Village Mailbox [Tab] so new neighbors can mail you!';
     } else if (state.tentBuilt && state.sleepingBagPlaced) {
-      goalText = state.day >= 13
-        ? '✓ Shelter ready! Winter starts after Day 15 — stock up!'
-        : '✓ Shelter & Sleeping Bag ready! Gather winter supplies.';
+      if (!state.mailboxPlaced) {
+        goalText = this.inventory.count('mailbox') > 0
+          ? 'Place your Village Mailbox [E] outdoors so neighbors can write you!'
+          : '✓ Shelter ready! Craft a Mailbox [Tab] to invite neighbors.';
+      } else {
+        goalText = state.day >= 13
+          ? '✓ Shelter & Mailbox ready! Winter starts after Day 15 — stock up!'
+          : '✓ Shelter & Mailbox ready! Watch for letters before neighbors arrive.';
+      }
     } else if (state.tentBuilt && hasBagKit) {
       goalText = 'Enter your Tent [E] and place your Sleeping Bag!';
     } else if (state.tentBuilt) {
@@ -967,7 +1009,8 @@ export class StorybookHUD {
         sel.id === 'big_box' ||
         sel.id === 'campfire' ||
         sel.id === 'flimsy_door' ||
-        sel.id === 'flimsy_shovel';
+        sel.id === 'flimsy_shovel' ||
+        sel.id === 'mailbox';
       if (usable) {
         const ub = this.useItemBtnRect;
         ctx.fillStyle = '#3b2615';
@@ -994,7 +1037,8 @@ export class StorybookHUD {
                             : sel.id === 'campfire' ? 'Light Campfire [E]'
                               : sel.id === 'flimsy_door' ? 'Fit Door on Oak Base'
                                 : sel.id === 'flimsy_shovel' ? 'Dig Oak Trunk [E]'
-                                  : 'Place Bag Here';
+                                  : sel.id === 'mailbox' ? 'Place Mailbox [E]'
+                                    : 'Place Bag Here';
         ctx.fillText(btnTxt, ub.x + ub.w / 2, ub.y + 25);
       }
 
@@ -1369,12 +1413,137 @@ export class StorybookHUD {
     ctx.textAlign = 'left';
     this.drawSimpleWrap(
       ctx,
-      "Sweetpea: \"I visit weekly to buy your extra woodland treasures and bring fresh supplies! Spread the word — more neighbors are eager to move in!\"",
+      "Sweetpea: \"I visit once every 5 days (check your Mailbox the day before!) to buy your extra woodland treasures and bring fresh supplies!\"",
       mx + 422,
       my + 300,
       350,
       20
     );
+
+    ctx.restore();
+  }
+
+  private renderMailboxModal(ctx: CanvasRenderingContext2D, state: HudState): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 11, 5, 0.65)';
+    ctx.fillRect(0, 0, 1280, 720);
+
+    const mx = 300;
+    const my = 100;
+    const mw = 680;
+    const mh = 465;
+
+    ctx.fillStyle = '#f4e6c9';
+    ctx.strokeStyle = '#2b1b0e';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(mx, my, mw, mh, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#9c7338';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.roundRect(mx + 8, my + 8, mw - 16, mh - 16, 10);
+    ctx.stroke();
+
+    // Close button
+    const cb = { x: 938, y: 112, w: 32, h: 32 };
+    ctx.fillStyle = '#dcc397';
+    ctx.strokeStyle = '#2b1b0e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(cb.x, cb.y, cb.w, cb.h, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#2b1b0e';
+    ctx.font = '700 18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('✕', cb.x + cb.w / 2, cb.y + 23);
+
+    // Header + mailbox icon
+    const mbTex = this.app.getTexture('mailbox');
+    if (mbTex) {
+      const dh = 54;
+      const dw = (mbTex.width / mbTex.height) * dh;
+      ctx.drawImage(mbTex, mx + 26, my + 18, dw, dh);
+    }
+
+    ctx.fillStyle = '#2b1a0e';
+    ctx.font = '700 25px "Cormorant Garamond", Georgia, serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('VILLAGE MAILBOX', mx + 82, my + 46);
+    ctx.fillStyle = '#6e471b';
+    ctx.font = 'italic 12.5px "Lora", Georgia, serif';
+    ctx.fillText('Neighbors & Sweetpea always send a letter here the day before they arrive.', mx + 82, my + 67);
+
+    const letters = state.mailLetters.slice(0, 3);
+    if (letters.length === 0) {
+      ctx.fillStyle = '#5c3f21';
+      ctx.font = 'italic 15px "Lora", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('No letters yet — check back soon as word of your clearing spreads!', mx + mw / 2, my + 245);
+    } else {
+      let cy = my + 86;
+      for (const letter of letters) {
+        const cardH = 100;
+        ctx.fillStyle = letter.arrivesTomorrow ? '#fcf4e1' : '#ead8b6';
+        ctx.strokeStyle = letter.arrivesTomorrow ? '#b53928' : '#7a5a32';
+        ctx.lineWidth = letter.arrivesTomorrow ? 2.4 : 1.5;
+        ctx.beginPath();
+        ctx.roundRect(mx + 26, cy, mw - 52, cardH, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        // Wax seal dot
+        ctx.fillStyle = letter.arrivesTomorrow ? '#b52e20' : '#8b6a42';
+        ctx.beginPath();
+        ctx.arc(mx + 46, cy + 23, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#3b150e';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        ctx.fillStyle = '#2b1a0e';
+        ctx.font = '700 15px "Cormorant Garamond", Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`From: ${letter.sender}`, mx + 64, cy + 27);
+
+        if (letter.arrivesTomorrow) {
+          ctx.fillStyle = '#a82a1e';
+          ctx.beginPath();
+          ctx.roundRect(mx + mw - 188, cy + 10, 148, 22, 6);
+          ctx.fill();
+          ctx.fillStyle = '#fff5e6';
+          ctx.font = '700 11px "Lora", Georgia, serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('ARRIVING TOMORROW!', mx + mw - 114, cy + 25);
+        }
+
+        ctx.fillStyle = '#7d4d19';
+        ctx.font = 'italic 700 12px "Lora", Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(letter.subject, mx + 44, cy + 46);
+
+        ctx.fillStyle = '#4a2f16';
+        ctx.font = '12px "Lora", Georgia, serif';
+        this.drawSimpleWrap(ctx, letter.body, mx + 44, cy + 64, mw - 92, 16);
+
+        cy += cardH + 9;
+      }
+    }
+
+    // Footer: Sweetpea's 5-day schedule + close hint
+    const footerY = my + mh - 20;
+    ctx.fillStyle = '#5c3f21';
+    ctx.font = '600 12px "Lora", Georgia, serif';
+    ctx.textAlign = 'center';
+    const spStatus = state.sweetpeaVisitingToday
+      ? "🛒 Sweetpea is visiting her north-east Post TODAY!"
+      : state.daysUntilSweetpea !== null
+        ? `🛒 Sweetpea visits once every 5 days — next visit in ${state.daysUntilSweetpea} day${state.daysUntilSweetpea === 1 ? '' : 's'} (mails the day before).`
+        : 'Press [E], [Esc], or click ✕ to close Mailbox';
+    ctx.fillText(spStatus, mx + mw / 2, footerY);
 
     ctx.restore();
   }

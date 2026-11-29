@@ -20,7 +20,8 @@ export type ItemId =
   | 'campfire'
   | 'grilled_mushroom'
   | 'warm_cloak'
-  | 'berry_stew';
+  | 'berry_stew'
+  | 'mailbox';
 
 export interface ItemDef {
   id: ItemId;
@@ -199,6 +200,14 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     textureKey: 'berry_stew',
     maxStack: 30,
     actionHint: 'Press [R] or click Use to eat (+60 Hunger, +35 Health)'
+  },
+  mailbox: {
+    id: 'mailbox',
+    name: 'Village Mailbox',
+    description: 'Birch-and-oak-leaf mailbox. Place outdoors so new neighbors & Sweetpea can mail you the day before they come!',
+    textureKey: 'mailbox',
+    maxStack: 5,
+    actionHint: 'Press [E] outdoors in your clearing to place your Village Mailbox!'
   }
 };
 

@@ -73,5 +73,10 @@ export const ASSET_MANIFEST: AssetDefinition[] = [
   { key: 'big_box', url: './assets/big_box.png' },
   { key: 'mailbox', url: './assets/mailbox.png' },
   { key: 'warm_cloak', url: './assets/warm_cloak.png' },
-  { key: 'berry_stew', url: './assets/berry_stew.png' }
+  { key: 'berry_stew', url: './assets/berry_stew.png' },
+
+  // Villager cottages
+  { key: 'house_florin', url: './assets/house_florin.png' },
+  { key: 'house_poppyseed', url: './assets/house_poppyseed.png' },
+  { key: 'house_thorne', url: './assets/house_thorne.png' }
 ];
