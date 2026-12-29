@@ -24,7 +24,7 @@ export class PrologueScene implements Scene {
     {
       imageKey: 'prologue_storm',
       text: 'You are an acorn of Valley Oak Metropolis, where your parents tame birds for flight. Inspired by legends of your adventurous grandfather, one chilly autumn morning you gather berries, hop onto Maple Leaf—your loyal chipping sparrow—and soar into the wispy morning fog...',
-      rainIntensity: 0.25,
+      rainIntensity: 0.0,
       zoomStart: 1.02,
       zoomEnd: 1.09
     },
@@ -232,8 +232,8 @@ export class PrologueScene implements Scene {
     ctx.restore();
 
     // Bottom Storybook Parchment Narrative Ticker Bar
-    const barY = 564;
-    const barH = 140;
+    const barY = 582;
+    const barH = 122;
     ctx.save();
     ctx.fillStyle = '#f3e5c8';
     ctx.strokeStyle = '#2d1c0f';
@@ -253,9 +253,9 @@ export class PrologueScene implements Scene {
     // Narrative text
     const visibleText = beat.text.slice(0, Math.floor(this.typedChars));
     ctx.fillStyle = '#2b1a0e';
-    ctx.font = '500 18.5px "Lora", Georgia, serif';
+    ctx.font = '500 18px "Lora", Georgia, serif';
     ctx.textAlign = 'left';
-    this.drawWrappedText(ctx, visibleText, 54, barY + 38, w - 280, 27);
+    this.drawWrappedText(ctx, visibleText, 54, barY + 36, w - 280, 26);
 
     // Continue / Begin button inside parchment bar
     const nb = this.nextBtnBounds;

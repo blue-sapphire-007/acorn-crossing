@@ -93,9 +93,16 @@ export class CollageMap {
       attempts++;
       const wx = rnd() * WORLD_W;
       const wy = rnd() * WORLD_H;
-      if (LANDMARKS.some((l) => Math.hypot(l.x - wx, (l.y - wy) * 1.4) < 560)) continue;
+      if (LANDMARKS.some((l) => Math.hypot(l.x - wx, (l.y - wy) * 1.4) < 640)) continue;
       if (!isWalkable(wx, wy, false) && wx > 200 && wy > 250 && wx < WORLD_W - 200 && wy < WORLD_H - 150) continue;
       const pp = this.toPaper(wx, wy);
+      // Keep tree cutouts clear of landmark label zones
+      if (LANDMARKS.some((l) => {
+        const lp = this.toPaper(l.x, l.y);
+        const lx = l.id === 'boot' ? lp.x + 52 : lp.x;
+        const ly = l.id === 'boot' ? lp.y + 42 : lp.y + 56;
+        return Math.hypot(pp.x - lx, pp.y - ly) < 75;
+      })) continue;
       if (this.trees.some((t) => Math.hypot(t.x - pp.x, t.y - pp.y) < 62)) continue;
       // keep the compass corner clear
       if (pp.x < 190 && pp.y > this.paperH - 200) continue;
@@ -247,8 +254,9 @@ export class CollageMap {
     ctx.fillStyle = 'rgba(18, 10, 4, 0.66)';
     ctx.fillRect(0, 0, sw, sh);
 
-    ctx.translate(sw / 2, sh / 2 + 22);
+    ctx.translate(sw / 2, sh / 2 + 28);
     ctx.rotate(this.rotation);
+    ctx.scale(0.9, 0.9);
     ctx.translate(-this.paperW / 2, -this.paperH / 2);
 
     // Paper drop shadow
@@ -361,9 +369,9 @@ export class CollageMap {
         this.drawTape(ctx, p.x - 60, p.y - 22, 36, 11, -0.6);
         this.drawLabel(ctx, lm.mapLabel, p.x, p.y + 52, -0.03, 19);
       } else if (lm.id === 'boot') {
-        this.drawCutout(ctx, 'map_boot', p.x, p.y, 84, -0.07);
-        this.drawTape(ctx, p.x + 34, p.y - 38, 40, 12, 0.5);
-        this.drawLabel(ctx, lm.mapLabel, p.x, p.y + 58, 0.04, 18);
+        this.drawCutout(ctx, 'map_boot', p.x + 18, p.y - 12, 84, -0.07);
+        this.drawTape(ctx, p.x + 52, p.y - 50, 40, 12, 0.5);
+        this.drawLabel(ctx, lm.mapLabel, p.x + 52, p.y + 42, 0.03, 17);
       }
     }
 

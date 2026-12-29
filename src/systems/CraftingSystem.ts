@@ -25,7 +25,7 @@ export const PHASE1_RECIPES: CraftingRecipe[] = [
   },
   {
     id: 'storage_box',
-    name: 'Storage Box',
+    name: 'Woven Basket',
     outputId: 'storage_box',
     outputCount: 1,
     description: 'Has 5 storage slots that work just like your bag. Place it inside your tent!',

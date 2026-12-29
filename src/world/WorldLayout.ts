@@ -100,7 +100,7 @@ export const POINTS = {
   sparrowStart: { x: HOME.x + 885, y: HOME.y + 580 },
   claud: { x: BOOT.x + 1235, y: BOOT.y + 610 },
   bootDoor: { x: BOOT.x + 1110, y: BOOT.y + 560 },
-  lakeShore: { x: LAKE.x + 1120, y: LAKE.y + 690 },
+  lakeShore: { x: LAKE.x + 930, y: LAKE.y + 625 },
   postSign: { x: POST.x + 755, y: POST.y + 660 },
   wagon: { x: POST.x + 985, y: POST.y + 560 },
   sweetpea: { x: POST.x + 1215, y: POST.y + 640 }
@@ -131,19 +131,34 @@ export interface SpawnSpec {
 export function generateZoneSpawns(seed: number = 20261126): SpawnSpec[] {
   const rnd = seededRandom(seed);
   const out: SpawnSpec[] = [];
-  const avoid: { x: number; y: number; r: number }[] = Object.values(POINTS).map((p) => ({ ...p, r: 170 }));
+  const avoid: { x: number; y: number; r: number }[] = [
+    ...Object.values(POINTS).map((p) => ({ ...p, r: 190 })),
+    // Keep wagon ruts & bottle-cap path clear of random bushes/grass
+    { x: POST.x + 985, y: POST.y + 520, r: 275 },
+    { x: BOOT.x + 1140, y: BOOT.y + 580, r: 245 }
+  ];
+
+  const isCleanSpot = (x: number, y: number): boolean => {
+    if (!isWalkable(x, y, false)) return false;
+    if (!isWalkable(x + 65, y, false) || !isWalkable(x - 65, y, false) || !isWalkable(x, y - 55, false)) return false;
+    // Extra lake-shore buffer so items never spawn in the water or on mossy rocks
+    const ldx = (x - (LAKE.x + 700)) / 595;
+    const ldy = (y - (LAKE.y + 430)) / 290;
+    if (ldx * ldx + ldy * ldy <= 1) return false;
+    // Keep off the left mossy root of clearing_bg
+    if (x >= HOME.x - 40 && x <= HOME.x + 250 && y >= HOME.y + 420 && y <= HOME.y + 990) return false;
+    return true;
+  };
 
   const tryPlace = (cell: WorldCell, make: (x: number, y: number) => SpawnSpec): void => {
     const o = cellOrigin(cell.col, cell.row);
-    for (let attempt = 0; attempt < 40; attempt++) {
+    for (let attempt = 0; attempt < 45; attempt++) {
       const x = o.x + 160 + rnd() * (CELL_W - 320);
       const y = o.y + 220 + rnd() * (CELL_H - 330);
-      if (!isWalkable(x, y, false)) continue;
-      // Keep a little breathing room around blockers
-      if (!isWalkable(x + 60, y, false) || !isWalkable(x - 60, y, false) || !isWalkable(x, y - 50, false)) continue;
+      if (!isCleanSpot(x, y)) continue;
       if (avoid.some((a) => Math.hypot(a.x - x, a.y - y) < a.r)) continue;
       out.push(make(x, y));
-      avoid.push({ x, y, r: 105 });
+      avoid.push({ x, y, r: 112 });
       return;
     }
   };
@@ -169,6 +184,35 @@ export function generateZoneSpawns(seed: number = 20261126): SpawnSpec[] {
       tryPlace(cell, (x, y) => ({ scenery: 'forest_fern', x, y, flipX: rnd() < 0.5, scale: 0.9 + rnd() * 0.2 }));
     }
   }
+
+  // Natural ferns & fallen oak leaves along interior zone seams to bridge transitions
+  const seamXs = [CELL_W, CELL_W * 2];
+  const seamYs = [CELL_H, CELL_H * 2];
+  for (const sx of seamXs) {
+    for (let y = 260; y < WORLD_H - 180; y += 210) {
+      const x = sx + (rnd() - 0.5) * 90;
+      const py = y + (rnd() - 0.5) * 70;
+      if (!isCleanSpot(x, py)) continue;
+      if (avoid.some((a) => Math.hypot(a.x - x, a.y - py) < 90)) continue;
+      out.push(rnd() < 0.55
+        ? { scenery: 'forest_fern', x, y: py, flipX: rnd() < 0.5, scale: 0.85 + rnd() * 0.25 }
+        : { itemType: 'leaf', x, y: py, flipX: rnd() < 0.5, scale: 0.95 });
+      avoid.push({ x, y: py, r: 90 });
+    }
+  }
+  for (const sy of seamYs) {
+    for (let x = 260; x < WORLD_W - 260; x += 240) {
+      const px = x + (rnd() - 0.5) * 80;
+      const y = sy + (rnd() - 0.5) * 80;
+      if (!isCleanSpot(px, y)) continue;
+      if (avoid.some((a) => Math.hypot(a.x - px, a.y - y) < 90)) continue;
+      out.push(rnd() < 0.55
+        ? { scenery: 'forest_fern', x: px, y, flipX: rnd() < 0.5, scale: 0.85 + rnd() * 0.25 }
+        : { itemType: 'leaf', x: px, y, flipX: rnd() < 0.5, scale: 0.95 });
+      avoid.push({ x: px, y, r: 90 });
+    }
+  }
+
   return out;
 }
 
@@ -179,8 +223,8 @@ export function generateZoneSpawns(seed: number = 20261126): SpawnSpec[] {
  */
 export class WorldBackground {
   private baked: Map<WorldCell, HTMLCanvasElement> = new Map();
-  private readonly overlap = 95;
-  private readonly groundColor = '#b98a45';
+  private readonly overlap = 135;
+  private readonly groundColor = '#c59852';
 
   private readonly app: GameApp;
 
@@ -206,23 +250,30 @@ export class WorldBackground {
     g.drawImage(tex, 0, 0);
     g.restore();
 
-    // Feather only the edges that touch another zone.
+    // Smoothly feather only the edges that touch another zone
     const drawW = CELL_W + this.overlapLeft(cell) + this.overlapRight(cell);
     const drawH = CELL_H + this.overlapTop(cell) + this.overlapBottom(cell);
     const fx = (2 * this.overlap * c.width) / drawW;
     const fy = (2 * this.overlap * c.height) / drawH;
     g.globalCompositeOperation = 'destination-in';
     const hg = g.createLinearGradient(0, 0, c.width, 0);
+    const lx = Math.min(0.45, fx / c.width);
     hg.addColorStop(0, this.overlapLeft(cell) ? 'rgba(0,0,0,0)' : '#000');
-    hg.addColorStop(Math.min(0.49, fx / c.width), '#000');
-    hg.addColorStop(Math.max(0.51, 1 - fx / c.width), '#000');
+    if (this.overlapLeft(cell)) hg.addColorStop(lx * 0.45, 'rgba(0,0,0,0.45)');
+    hg.addColorStop(lx, '#000');
+    hg.addColorStop(1 - lx, '#000');
+    if (this.overlapRight(cell)) hg.addColorStop(1 - lx * 0.45, 'rgba(0,0,0,0.45)');
     hg.addColorStop(1, this.overlapRight(cell) ? 'rgba(0,0,0,0)' : '#000');
     g.fillStyle = hg;
     g.fillRect(0, 0, c.width, c.height);
+
     const vg = g.createLinearGradient(0, 0, 0, c.height);
+    const ly = Math.min(0.45, fy / c.height);
     vg.addColorStop(0, this.overlapTop(cell) ? 'rgba(0,0,0,0)' : '#000');
-    vg.addColorStop(Math.min(0.49, fy / c.height), '#000');
-    vg.addColorStop(Math.max(0.51, 1 - fy / c.height), '#000');
+    if (this.overlapTop(cell)) vg.addColorStop(ly * 0.45, 'rgba(0,0,0,0.45)');
+    vg.addColorStop(ly, '#000');
+    vg.addColorStop(1 - ly, '#000');
+    if (this.overlapBottom(cell)) vg.addColorStop(1 - ly * 0.45, 'rgba(0,0,0,0.45)');
     vg.addColorStop(1, this.overlapBottom(cell) ? 'rgba(0,0,0,0)' : '#000');
     g.fillStyle = vg;
     g.fillRect(0, 0, c.width, c.height);

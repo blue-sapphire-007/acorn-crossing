@@ -23,6 +23,7 @@ export interface HudState {
   phase: string;
   isNight: boolean;
   interior: 'none' | 'tent' | 'boot';
+  notebookOpen: boolean;
   contextPrompt: string;
   toastMessage: string;
 }
@@ -209,53 +210,55 @@ export class StorybookHUD {
   }
 
   public render(ctx: CanvasRenderingContext2D, state: HudState): void {
-    // 1. Top-Left: Acorn Status Card + Gold Coins pill
-    this.renderParchmentStatusCard(ctx, {
-      x: 22,
-      y: 18,
-      w: 274,
-      h: 82,
-      portraitKey: 'acorn_idle',
-      title: 'Acorn Explorer',
-      bar1Label: 'Health',
-      bar1Ratio: state.acornHealth / state.acornMaxHealth,
-      bar1Fill: '#b83b2b',
-      bar2Label: 'Hunger',
-      bar2Ratio: state.acornHunger / state.acornMaxHunger,
-      bar2Fill: '#d98829'
-    });
-    this.renderCoinBadge(ctx, 22, 108, state.coins);
+    const modalOpen = this.bagOpen || !!this.activeStorage || state.notebookOpen;
 
-    // 2. Top-Right: Maple Leaf Companion Status Card
-    this.renderParchmentStatusCard(ctx, {
-      x: 1280 - 296,
-      y: 18,
-      w: 274,
-      h: 82,
-      portraitKey: 'sparrow_ground',
-      title: state.isFlying ? 'Maple Leaf (Flying)' : state.isMounted ? 'Maple Leaf (Mounted)' : 'Maple Leaf',
-      bar1Label: 'Health',
-      bar1Ratio: state.birdHealth / state.birdMaxHealth,
-      bar1Fill: '#b83b2b',
-      bar2Label: 'Energy',
-      bar2Ratio: state.birdEnergy / state.birdMaxEnergy,
-      bar2Fill: '#e09f3e'
-    });
+    if (!modalOpen) {
+      // 1. Top-Left: Acorn Status Card + Gold Coins pill
+      this.renderParchmentStatusCard(ctx, {
+        x: 22,
+        y: 18,
+        w: 274,
+        h: 82,
+        portraitKey: 'acorn_idle',
+        title: 'Acorn Explorer',
+        bar1Label: 'Health',
+        bar1Ratio: state.acornHealth / state.acornMaxHealth,
+        bar1Fill: '#b83b2b',
+        bar2Label: 'Hunger',
+        bar2Ratio: state.acornHunger / state.acornMaxHunger,
+        bar2Fill: '#d98829'
+      });
+      this.renderCoinBadge(ctx, 22, 108, state.coins);
 
-    // 3. Top-Center: Day / Night & Chapter 1 Objective Banner
-    this.renderSeasonBanner(ctx, state);
+      // 2. Top-Right: Maple Leaf Companion Status Card
+      this.renderParchmentStatusCard(ctx, {
+        x: 1280 - 296,
+        y: 18,
+        w: 274,
+        h: 82,
+        portraitKey: 'sparrow_ground',
+        title: state.isFlying ? 'Maple Leaf (Flying)' : state.isMounted ? 'Maple Leaf (Mounted)' : 'Maple Leaf',
+        bar1Label: 'Health',
+        bar1Ratio: state.birdHealth / state.birdMaxHealth,
+        bar1Fill: '#b83b2b',
+        bar2Label: 'Energy',
+        bar2Ratio: state.birdEnergy / state.birdMaxEnergy,
+        bar2Fill: '#e09f3e'
+      });
 
-    // 4. Bottom 5-Slot Parchment Hotbar + Bag & Notebook Buttons
-    this.renderHotbar(ctx);
+      // 3. Top-Center: Day / Night & Chapter 1 Objective Banner
+      this.renderSeasonBanner(ctx, state);
 
-    // 5. Contextual Interaction / Toast Prompt above hotbar
-    const activeMsg = state.toastMessage || state.contextPrompt;
-    if (activeMsg && !this.bagOpen && !this.activeStorage) {
-      this.renderPromptBanner(ctx, activeMsg, !!state.toastMessage);
-    }
+      // 4. Bottom 5-Slot Parchment Hotbar + Bag & Notebook Buttons
+      this.renderHotbar(ctx);
 
-    // 6. Controls whisper strip bottom-left
-    if (!this.bagOpen && !this.activeStorage) {
+      // 5. Contextual Interaction / Toast Prompt above hotbar
+      const activeMsg = state.toastMessage || state.contextPrompt;
+      if (activeMsg) {
+        this.renderPromptBanner(ctx, activeMsg, !!state.toastMessage);
+      }
+
+      // 6. Controls whisper strip bottom-left
       this.renderControlsLegend(ctx, state.interior);
     }
 
@@ -264,7 +267,7 @@ export class StorybookHUD {
       this.renderBagModal(ctx);
     }
 
-    // 8. 5-Slot Storage Box Modal
+    // 8. 5-Slot Woven Basket Modal
     if (this.activeStorage) {
       this.renderStorageModal(ctx);
     }
@@ -412,14 +415,41 @@ export class StorybookHUD {
     ctx.fill();
     ctx.stroke();
 
-    // Sun / Moon dot
-    ctx.fillStyle = state.isNight ? '#3d4c8a' : '#e09d2c';
-    ctx.strokeStyle = '#2b1b0e';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx - w / 2 + 20, y + 20, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Hand-drawn Sun / Crescent Moon icon
+    const ix = cx - w / 2 + 22;
+    const iy = y + 20;
+    ctx.save();
+    if (state.isNight) {
+      ctx.fillStyle = '#40508c';
+      ctx.strokeStyle = '#2b1b0e';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(ix, iy, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(242, 227, 198, 0.96)';
+      ctx.beginPath();
+      ctx.arc(ix + 3.5, iy - 2.5, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = '#b36b18';
+      ctx.lineWidth = 1.5;
+      for (let a = 0; a < 8; a++) {
+        const ang = (a * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(ix + Math.cos(ang) * 7.5, iy + Math.sin(ang) * 7.5);
+        ctx.lineTo(ix + Math.cos(ang) * 10.5, iy + Math.sin(ang) * 10.5);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#e6a02c';
+      ctx.strokeStyle = '#2b1b0e';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(ix, iy, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
 
     ctx.fillStyle = '#2b1a0e';
     ctx.font = '700 14.5px "Cormorant Garamond", Georgia, serif';
@@ -591,7 +621,7 @@ export class StorybookHUD {
     ctx.font = '600 11px "Lora", Georgia, serif';
     ctx.textAlign = 'left';
     if (interior !== 'none') {
-      ctx.fillText('[WASD] Walk Inside   •   [E] Use / Place / Exit', x + 12, y + 22);
+      ctx.fillText('[WASD] Move   •   [E] Use / Place / Exit', x + 12, y + 22);
       ctx.fillText('[Tab] Bag & Craft   •   [N] Notebook   •   [M] Map', x + 12, y + 41);
       ctx.fillText('[Esc] Step Outside', x + 12, y + 59);
     } else {
@@ -670,10 +700,12 @@ export class StorybookHUD {
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = i < 5 ? '#8a5216' : '#7a6348';
-      ctx.font = '700 10px "Lora", Georgia, serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(i < 5 ? `${i + 1}` : '•', rx + 6, ry + 14);
+      if (i < 5) {
+        ctx.fillStyle = '#8a5216';
+        ctx.font = '700 10px "Lora", Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`${i + 1}`, rx + 6, ry + 14);
+      }
 
       const slot = this.inventory.slots[i];
       if (slot) {
@@ -717,7 +749,7 @@ export class StorybookHUD {
               : sel.id === 'pine_needle' ? 'Sip Pine Tea (+14)'
                 : sel.id === 'seed' ? 'Feed Maple Leaf'
                   : sel.id === 'tent_kit' ? 'Pitch Tent [E]'
-                    : sel.id === 'storage_box' ? 'Place Box (in Tent)'
+                    : sel.id === 'storage_box' ? 'Place Basket (in Tent)'
                       : 'Place Bag (in Tent)';
         ctx.fillText(btnTxt, ub.x + ub.w / 2, ub.y + 25);
       }
@@ -810,7 +842,7 @@ export class StorybookHUD {
     const mx = 370;
     const my = 135;
     const mw = 545;
-    const mh = 400;
+    const mh = 362;
 
     ctx.fillStyle = '#f3e4c6';
     ctx.strokeStyle = '#2b1b0e';
@@ -836,7 +868,7 @@ export class StorybookHUD {
     ctx.fillStyle = '#2b1a0e';
     ctx.font = '700 20px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'left';
-    ctx.fillText('STORAGE BOX (5 SLOTS) — Click item to take', 404, 178);
+    ctx.fillText('WOVEN BASKET (5 SLOTS) — Click item to take', 404, 178);
 
     const cell = 64;
     const gap = 10;

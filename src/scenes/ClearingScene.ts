@@ -57,6 +57,15 @@ interface FloatingLeaf {
   scale: number;
 }
 
+interface FloatingPopup {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 const CLAUD_LINES = [
   "Claud: \"Well I'll be — a young sprout out this far! Name's Claud. I've lived in these woods for… well, who knows how long.\"",
   "Claud: \"Used to be a craftsman and an adventurer myself, once upon a season. My old rubber boot keeps the damp right off my shell.\"",
@@ -126,6 +135,7 @@ export class ClearingScene implements Scene {
   private props: WorldProp[] = [];
   private dust: DustParticle[] = [];
   private fallingLeaves: FloatingLeaf[] = [];
+  private popups: FloatingPopup[] = [];
   private tentBuilt: boolean = false;
   private tentPos: { x: number; y: number } | null = null;
   private sleepingBagPlaced: boolean = false;
@@ -173,6 +183,7 @@ export class ClearingScene implements Scene {
     this.interior = 'none';
     this.props = [];
     this.dust = [];
+    this.popups = [];
     this.fallingLeaves = [];
     this.discovered = new Set(['home']);
     this.claudLineIndex = 0;
@@ -469,7 +480,24 @@ export class ClearingScene implements Scene {
       });
     }
 
-    if (this.hud.bagOpen || this.hud.activeStorage) {
+    if (this.hud.bagOpen) {
+      let delta = 0;
+      if (this.app.input.wasPressed('ArrowLeft')) delta = -1;
+      else if (this.app.input.wasPressed('ArrowRight')) delta = 1;
+      else if (this.app.input.wasPressed('ArrowUp')) delta = -5;
+      else if (this.app.input.wasPressed('ArrowDown')) delta = 5;
+      if (delta !== 0) {
+        const next = Math.max(0, Math.min(this.inventory.bagSize - 1, this.hud.selectedBagSlot + delta));
+        if (this.app.input.isDown('ShiftLeft') || this.app.input.isDown('ShiftRight')) {
+          this.inventory.swap(this.hud.selectedBagSlot, next);
+        }
+        this.hud.selectedBagSlot = next;
+        if (next < 5) this.inventory.activeHotbarIndex = next;
+      }
+      return;
+    }
+
+    if (this.hud.activeStorage) {
       return;
     }
 
@@ -547,6 +575,14 @@ export class ClearingScene implements Scene {
       if (p.life <= 0) this.dust.splice(i, 1);
     }
 
+    // Update floating feedback popups
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const f = this.popups[i];
+      f.y -= 28 * dt;
+      f.life -= dt;
+      if (f.life <= 0) this.popups.splice(i, 1);
+    }
+
     // Update drifting canopy autumn leaves (wrapped around the camera view)
     for (const lf of this.fallingLeaves) {
       lf.x += lf.vx * dt;
@@ -569,7 +605,7 @@ export class ClearingScene implements Scene {
       if (near || this.fog.isRevealed(lm.x, lm.y)) {
         this.discovered.add(lm.id);
         // Seeing a landmark reveals the whole of it, not just the edge you walked up to
-        this.fog.reveal(lm.x, lm.y, 380);
+        this.fog.reveal(lm.x, lm.y, 450);
         this.app.audio.playCraftSuccess();
         const msg = lm.id === 'post' && this.storyFlags.sweetpeaArrived
           ? "Discovered Sweetpea's Traveling Post! A patchwork wagon is parked in the clearing."
@@ -811,6 +847,7 @@ export class ClearingScene implements Scene {
           this.app.audio.playGather();
           this.spawnLeafDust(nearest.x, nearest.y);
           const def = ITEMS[nearest.itemType];
+          this.popups.push({ x: nearest.x, y: nearest.y - 38, text: `+1 ${def.name}`, color: '#f8e6b8', life: 1.15, maxLife: 1.15 });
           const leaves = this.inventory.count('leaf');
           const sticks = this.inventory.count('stick');
           const grass = this.inventory.count('grass');
@@ -895,7 +932,7 @@ export class ClearingScene implements Scene {
     this.app.audio.playLeafStep();
     this.showToast(
       which === 'tent'
-        ? 'Stepped inside your Leaf-and-Stick Tent. Place a Sleeping Bag or Storage Box here!'
+        ? 'Stepped inside your Leaf-and-Stick Tent. Place a Sleeping Bag or Woven Basket here!'
         : "Stepped inside Claud's cosy Rubber Boot! Warm embers glow in the thimble stove.",
       4.0
     );
@@ -917,16 +954,19 @@ export class ClearingScene implements Scene {
           this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 28);
           this.player.health = Math.min(this.player.maxHealth, this.player.health + 10);
           this.app.audio.playGather();
+          this.popups.push({ x: this.player.x, y: this.player.y - 75, text: '+28 Hunger', color: '#ffd28a', life: 1.2, maxLife: 1.2 });
           this.showToast('Ate sweet Woodland Berries (+28 Hunger, +10 Health)');
         } else if (id === 'mushroom') {
           this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 22);
           this.player.health = Math.min(this.player.maxHealth, this.player.health + 6);
           this.app.audio.playGather();
+          this.popups.push({ x: this.player.x, y: this.player.y - 75, text: '+22 Hunger', color: '#ffd28a', life: 1.2, maxLife: 1.2 });
           this.showToast('Ate earthy Woodland Mushroom (+22 Hunger, +6 Health)');
         } else if (id === 'pine_needle') {
           this.player.hunger = Math.min(this.player.maxHunger, this.player.hunger + 14);
           this.player.health = Math.min(this.player.maxHealth, this.player.health + 12);
           this.app.audio.playCraftSuccess();
+          this.popups.push({ x: this.player.x, y: this.player.y - 75, text: '+12 Health • Pine Tea', color: '#b7ebb2', life: 1.2, maxLife: 1.2 });
           this.showToast('Sipped warm Pine-Needle Tea (+14 Hunger, +12 Health)');
         }
         return;
@@ -939,6 +979,7 @@ export class ClearingScene implements Scene {
     if (this.inventory.remove('seed', 1)) {
       this.sparrow.energy = Math.min(this.sparrow.maxEnergy, this.sparrow.energy + 35);
       this.app.audio.playSparrowChirp();
+      this.popups.push({ x: this.sparrow.x, y: this.sparrow.y - 75, text: '+35 Energy', color: '#ffe599', life: 1.2, maxLife: 1.2 });
       this.showToast('Maple Leaf happily pecked Golden Grass Seeds (+35 Flight Energy)!');
     } else {
       this.showToast('No grass seeds in satchel! Gather tall golden seed stalks [E].');
@@ -1014,13 +1055,13 @@ export class ClearingScene implements Scene {
       this.showToast('Unrolled your Sleeping Bag! Press [E] near it anytime to sleep until morning.', 4.5);
     } else if (id === 'storage_box') {
       if (this.storageBoxPlaced) {
-        this.showToast('Your Storage Box is already inside the tent!');
+        this.showToast('Your Woven Basket is already inside the tent!');
         return;
       }
       if (!this.inventory.remove('storage_box', 1)) return;
       this.storageBoxPlaced = true;
       this.app.audio.playCraftSuccess();
-      this.showToast('Placed your 5-slot Storage Box! Press [E] near it to store items.', 4.5);
+      this.showToast('Placed your 5-slot Woven Basket! Press [E] near it to store items.', 4.5);
     }
   }
 
@@ -1044,10 +1085,10 @@ export class ClearingScene implements Scene {
     if (this.interior === 'tent') {
       const activeSlot = this.inventory.getActiveSlot();
       if (activeSlot && activeSlot.id === 'sleeping_bag') return 'Press [E] to unroll Sleeping Bag inside your tent';
-      if (activeSlot && activeSlot.id === 'storage_box') return 'Press [E] to place Storage Box inside your tent';
+      if (activeSlot && activeSlot.id === 'storage_box') return 'Press [E] to place Woven Basket inside your tent';
       if (Math.hypot(this.player.x - 640, this.player.y - 540) < 70) return 'Press [E] or [Esc] to step outside';
       if (this.sleepingBagPlaced && Math.hypot(this.player.x - 525, this.player.y - 425) < 110) return 'Press [E] to sleep in your Sleeping Bag until morning';
-      if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) return 'Press [E] to open Storage Box (5 slots)';
+      if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) return 'Press [E] to open Woven Basket (5 slots)';
       return 'Inside Leaf-and-Stick Tent  •  Walk to the flap [E] to exit';
     }
     if (this.interior === 'boot') {
@@ -1113,6 +1154,11 @@ export class ClearingScene implements Scene {
       const halfH = h / 2 / this.camZoom;
       this.background.render(ctx, this.camX - halfW, this.camY - halfH, this.camX + halfW, this.camY + halfH);
 
+      // Animated water shimmer ripples across Pinecone Lake
+      if (this.camX - halfW < CELL_W && this.camY - halfH < CELL_H) {
+        this.renderLakeRipples(ctx);
+      }
+
       // 2. Ground shadows (always stay on the ground even during high flight!)
       this.renderGroundShadows(ctx);
 
@@ -1177,6 +1223,20 @@ export class ClearingScene implements Scene {
         }
       }
 
+      // Floating gather/eat/feed popups
+      for (const f of this.popups) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, (f.life / f.maxLife) * 1.4);
+        ctx.font = '700 14px "Lora", Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = 'rgba(34, 20, 9, 0.9)';
+        ctx.strokeText(f.text, f.x, f.y);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, f.y);
+        ctx.restore();
+      }
+
       // 6. Drifting golden oak leaves
       this.renderCanopyAtmosphere(ctx);
 
@@ -1209,6 +1269,7 @@ export class ClearingScene implements Scene {
       phase: this.timeSystem.getPhase(),
       isNight: this.timeSystem.isNight(),
       interior: this.interior,
+      notebookOpen: this.notebook.open,
       contextPrompt: this.computeContextPrompt(),
       toastMessage: this.toastMessage
     });
@@ -1254,15 +1315,21 @@ export class ClearingScene implements Scene {
     ctx.fillStyle = `rgba(${ov.r}, ${ov.g}, ${ov.b}, ${ov.alpha})`;
     ctx.fillRect(0, 0, w, h);
 
-    // Cozy warm lantern halo around Acorn at night
+    // Cozy warm lantern halo around Acorn & Claud's boot window/door at night
     if (this.timeSystem.isNight()) {
-      const sx = w / 2 + (this.player.x - this.camX) * this.camZoom;
-      const sy = h / 2 + (this.player.y - 45 - this.camY) * this.camZoom;
-      const halo = ctx.createRadialGradient(sx, sy, 18, sx, sy, 230);
-      halo.addColorStop(0, 'rgba(255, 210, 120, 0.24)');
-      halo.addColorStop(1, 'rgba(255, 210, 120, 0)');
-      ctx.fillStyle = halo;
-      ctx.fillRect(0, 0, w, h);
+      const drawGlow = (wx: number, wy: number, r: number, alpha: number) => {
+        const sx = w / 2 + (wx - this.camX) * this.camZoom;
+        const sy = h / 2 + (wy - this.camY) * this.camZoom;
+        if (sx < -r || sx > w + r || sy < -r || sy > h + r) return;
+        const halo = ctx.createRadialGradient(sx, sy, 14, sx, sy, r);
+        halo.addColorStop(0, `rgba(255, 210, 120, ${alpha})`);
+        halo.addColorStop(1, 'rgba(255, 210, 120, 0)');
+        ctx.fillStyle = halo;
+        ctx.fillRect(0, 0, w, h);
+      };
+      drawGlow(this.player.x, this.player.y - 45, 230, 0.24);
+      drawGlow(1095, 2245, 210, 0.3);
+      drawGlow(1110, 2460, 180, 0.24);
     }
     ctx.restore();
   }
@@ -1356,21 +1423,52 @@ export class ClearingScene implements Scene {
       if (this.sleepingBagPlaced && Math.hypot(this.player.x - 525, this.player.y - 425) < 110) {
         this.renderInteractBadge(ctx, 525, 320, '[E] Sleep');
       } else if (this.storageBoxPlaced && Math.hypot(this.player.x - 755, this.player.y - 420) < 110) {
-        this.renderInteractBadge(ctx, 755, 320, '[E] Open Box');
+        this.renderInteractBadge(ctx, 755, 320, '[E] Open Basket');
       }
     } else if (this.interior === 'boot' && Math.hypot(this.player.x - 540, this.player.y - 440) < 155) {
       this.renderInteractBadge(ctx, 540, 290, '[E] Talk');
     }
   }
 
+  private renderLakeRipples(ctx: CanvasRenderingContext2D): void {
+    const ripples = [
+      { x: 540, y: 380, rx: 46, phase: 0.0 },
+      { x: 740, y: 455, rx: 58, phase: 1.4 },
+      { x: 890, y: 345, rx: 38, phase: 2.7 },
+      { x: 430, y: 490, rx: 52, phase: 3.9 },
+      { x: 645, y: 315, rx: 42, phase: 5.1 },
+      { x: 810, y: 520, rx: 34, phase: 0.8 }
+    ];
+    ctx.save();
+    for (const rp of ripples) {
+      const cycle = ((this.sceneTime * 0.45 + rp.phase) % 3) / 3;
+      const alpha = Math.sin(cycle * Math.PI) * 0.34;
+      const spread = 0.7 + cycle * 0.55;
+      ctx.strokeStyle = `rgba(232, 244, 250, ${alpha})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(rp.x, rp.y, rp.rx * spread, rp.rx * 0.24 * spread, -0.08, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(42, 72, 92, ${alpha * 0.65})`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.ellipse(rp.x + 2, rp.y + 3, rp.rx * spread * 0.85, rp.rx * 0.2 * spread, -0.08, 0.35, Math.PI - 0.35);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   private renderGroundShadows(ctx: CanvasRenderingContext2D): void {
-    // Props soft ink-wash shadows
+    // Props soft ink-wash shadows (skip flat ground scatter like leaves, sticks, pine needles)
     for (const prop of this.props) {
       if (prop.kind === 'forage' && prop.charges <= 0) continue;
-      if (prop.itemType === 'leaf' || prop.itemType === 'stick') continue;
-      ctx.fillStyle = 'rgba(34, 21, 10, 0.28)';
+      if (prop.id === 'npc_claud' && this.isClaudInside()) continue;
+      if (prop.itemType === 'leaf' || prop.itemType === 'stick' || prop.itemType === 'pine_needle') continue;
+      const small = prop.itemType === 'pinecone' || prop.itemType === 'stone';
+      ctx.fillStyle = small ? 'rgba(34, 21, 10, 0.22)' : 'rgba(34, 21, 10, 0.28)';
       ctx.beginPath();
-      const rx = prop.kind === 'tent' ? 76 : 46;
+      const rx = prop.kind === 'tent' ? 76 : small ? 22 : prop.kind === 'npc' ? 32 : 44;
       ctx.ellipse(prop.x, prop.y - 2, rx, rx * 0.32, 0, 0, Math.PI * 2);
       ctx.fill();
     }

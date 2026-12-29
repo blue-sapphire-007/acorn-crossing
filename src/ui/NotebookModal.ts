@@ -31,12 +31,12 @@ export class NotebookModal {
   private readonly map: CollageMap;
 
   private readonly tabRects: { tab: NotebookTab; label: string; x: number; y: number; w: number; h: number }[] = [
-    { tab: 'people', label: 'People', x: 245, y: 38, w: 155, h: 42 },
-    { tab: 'pets', label: 'Pets', x: 412, y: 38, w: 155, h: 42 },
-    { tab: 'money', label: 'Purse', x: 579, y: 38, w: 155, h: 42 },
-    { tab: 'map', label: 'Map [M]', x: 746, y: 38, w: 155, h: 42 }
+    { tab: 'people', label: 'People', x: 245, y: 24, w: 155, h: 40 },
+    { tab: 'pets', label: 'Pets', x: 412, y: 24, w: 155, h: 40 },
+    { tab: 'money', label: 'Purse', x: 579, y: 24, w: 155, h: 40 },
+    { tab: 'map', label: 'Map [M]', x: 746, y: 24, w: 155, h: 40 }
   ];
-  private readonly closeRect = { x: 1005, y: 40, w: 36, h: 36 };
+  private readonly closeRect = { x: 1005, y: 24, w: 36, h: 36 };
 
   constructor(app: GameApp, map: CollageMap) {
     this.app = app;
