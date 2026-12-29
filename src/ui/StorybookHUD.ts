@@ -530,19 +530,19 @@ export class StorybookHUD {
 
     // Bag + Craft button
     this.bagBtnRect = { x: startX + totalW + 20, y, w: 96, h: slotSize };
-    this.drawTrayBtn(ctx, this.bagBtnRect, 'BAG', '[Tab]', this.bagOpen);
+    this.drawTrayBtn(ctx, this.bagBtnRect, 'BAG [Tab]', 'bag', this.bagOpen);
 
     // Map & Notes button
-    this.notebookBtnRect = { x: startX + totalW + 124, y, w: 108, h: slotSize };
-    this.drawTrayBtn(ctx, this.notebookBtnRect, 'MAP & NOTES', '[M]', false);
+    this.notebookBtnRect = { x: startX + totalW + 124, y, w: 96, h: slotSize };
+    this.drawTrayBtn(ctx, this.notebookBtnRect, 'MAP [M]', 'map', false);
     ctx.restore();
   }
 
   private drawTrayBtn(
     ctx: CanvasRenderingContext2D,
     r: { x: number; y: number; w: number; h: number },
-    title: string,
-    sub: string,
+    label: string,
+    icon: 'bag' | 'map',
     active: boolean
   ): void {
     ctx.fillStyle = active ? '#f8ebd0' : '#e6d2ad';
@@ -553,13 +553,85 @@ export class StorybookHUD {
     ctx.fill();
     ctx.stroke();
 
+    const cx = r.x + r.w / 2;
+    const iy = r.y + 20;
+    ctx.save();
+    if (icon === 'bag') {
+      // Hand-drawn leather explorer satchel
+      ctx.strokeStyle = '#2b1b0e';
+      ctx.lineWidth = 1.6;
+      // Top handle / strap arc
+      ctx.beginPath();
+      ctx.arc(cx, iy - 6, 5.5, Math.PI, 0);
+      ctx.stroke();
+      // Bag body
+      ctx.fillStyle = '#9c6838';
+      ctx.beginPath();
+      ctx.roundRect(cx - 10, iy - 5, 20, 15, 3);
+      ctx.fill();
+      ctx.stroke();
+      // Flap
+      ctx.fillStyle = '#b98249';
+      ctx.beginPath();
+      ctx.roundRect(cx - 10.5, iy - 5.5, 21, 8, [3, 3, 5, 5]);
+      ctx.fill();
+      ctx.stroke();
+      // Brass buckle
+      ctx.fillStyle = '#eab949';
+      ctx.beginPath();
+      ctx.arc(cx, iy + 2, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Hand-drawn 3-fold parchment map
+      ctx.strokeStyle = '#2b1b0e';
+      ctx.lineWidth = 1.5;
+      // Left panel
+      ctx.fillStyle = '#f6e7c6';
+      ctx.beginPath();
+      ctx.moveTo(cx - 12, iy - 6);
+      ctx.lineTo(cx - 4, iy - 9);
+      ctx.lineTo(cx - 4, iy + 8);
+      ctx.lineTo(cx - 12, iy + 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Middle panel (shaded fold)
+      ctx.fillStyle = '#dec496';
+      ctx.beginPath();
+      ctx.moveTo(cx - 4, iy - 9);
+      ctx.lineTo(cx + 4, iy - 6);
+      ctx.lineTo(cx + 4, iy + 11);
+      ctx.lineTo(cx - 4, iy + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Right panel
+      ctx.fillStyle = '#f6e7c6';
+      ctx.beginPath();
+      ctx.moveTo(cx + 4, iy - 6);
+      ctx.lineTo(cx + 12, iy - 9);
+      ctx.lineTo(cx + 12, iy + 8);
+      ctx.lineTo(cx + 4, iy + 11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Tiny trail & X mark
+      ctx.strokeStyle = '#9d3e20';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(cx - 9, iy + 4);
+      ctx.quadraticCurveTo(cx, iy - 3, cx + 8, iy + 1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
     ctx.fillStyle = '#2b1a0e';
-    ctx.font = '700 13px "Cormorant Garamond", Georgia, serif';
+    ctx.font = '700 11.5px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText(title, r.x + r.w / 2, r.y + 26);
-    ctx.fillStyle = '#6e471b';
-    ctx.font = '600 10.5px "Lora", Georgia, serif';
-    ctx.fillText(sub, r.x + r.w / 2, r.y + 44);
+    ctx.fillText(label, cx, r.y + 47);
   }
 
   private drawItemSpriteInBox(
