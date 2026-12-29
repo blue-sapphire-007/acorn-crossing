@@ -232,7 +232,7 @@ export class ClearingScene implements Scene {
       seed: { tex: 'seed_grass', h: 136, charges: 3, label: 'Golden Grass Seeds' },
       leaf: { tex: 'oak_leaf', h: 62, charges: 1, label: 'Fallen Oak Leaf' },
       stick: { tex: 'fallen_stick', h: 65, charges: 1, label: 'Dry Oak Stick' },
-      grass: { tex: 'grass_tuft', h: 96, charges: 2, label: 'Tall Meadow Grass' },
+      grass: { tex: 'grass_tuft', h: 96, charges: 3, label: 'Tall Meadow Grass' },
       stone: { tex: 'stone_cluster', h: 64, charges: 2, label: 'Forest Stone' },
       pinecone: { tex: 'pinecone', h: 66, charges: 1, label: 'Pinecone' },
       mushroom: { tex: 'mushroom_log', h: 122, charges: 2, label: 'Woodland Mushroom' },
@@ -371,22 +371,18 @@ export class ClearingScene implements Scene {
       { id: 'seed_2', kind: 'forage', itemType: 'seed', textureKey: 'seed_grass', x: 1185, y: 695, displayHeight: 140, flipX: true, charges: 3, maxCharges: 3, label: 'Golden Grass Seeds' },
       { id: 'seed_3', kind: 'forage', itemType: 'seed', textureKey: 'seed_grass', x: 470, y: 690, displayHeight: 130, charges: 3, maxCharges: 3, label: 'Golden Grass Seeds' },
 
-      // Fallen Oak Leaves (need 8 for Tent, +2 for Sleeping Bag)
+      // Fallen Oak Leaves (need 8 for Tent, +2 for Sleeping Bag — 6 in clearing, explore for 2+ more)
       { id: 'leaf_1', kind: 'forage', itemType: 'leaf', textureKey: 'oak_leaf', x: 635, y: 565, displayHeight: 62, charges: 2, maxCharges: 2, label: 'Fallen Oak Leaf' },
       { id: 'leaf_2', kind: 'forage', itemType: 'leaf', textureKey: 'oak_leaf', x: 985, y: 680, displayHeight: 66, flipX: true, charges: 2, maxCharges: 2, label: 'Fallen Oak Leaf' },
       { id: 'leaf_3', kind: 'forage', itemType: 'leaf', textureKey: 'oak_leaf', x: 830, y: 470, displayHeight: 58, charges: 2, maxCharges: 2, label: 'Fallen Oak Leaf' },
-      { id: 'leaf_4', kind: 'forage', itemType: 'leaf', textureKey: 'oak_leaf', x: 545, y: 750, displayHeight: 64, flipX: true, charges: 2, maxCharges: 2, label: 'Fallen Oak Leaf' },
-      { id: 'leaf_5', kind: 'forage', itemType: 'leaf', textureKey: 'oak_leaf', x: 1115, y: 515, displayHeight: 62, charges: 2, maxCharges: 2, label: 'Fallen Oak Leaf' },
 
-      // Dry Oak Sticks (need 5 for Tent, +10 for Storage Box)
+      // Dry Oak Sticks (need 5 for Tent, +10 for Woven Basket)
       { id: 'stick_1', kind: 'forage', itemType: 'stick', textureKey: 'fallen_stick', x: 895, y: 735, displayHeight: 68, charges: 2, maxCharges: 2, label: 'Dry Oak Stick' },
       { id: 'stick_2', kind: 'forage', itemType: 'stick', textureKey: 'fallen_stick', x: 655, y: 685, displayHeight: 64, flipX: true, charges: 2, maxCharges: 2, label: 'Dry Oak Stick' },
       { id: 'stick_3', kind: 'forage', itemType: 'stick', textureKey: 'fallen_stick', x: 1090, y: 585, displayHeight: 66, charges: 2, maxCharges: 2, label: 'Dry Oak Stick' },
-      { id: 'stick_4', kind: 'forage', itemType: 'stick', textureKey: 'fallen_stick', x: 485, y: 475, displayHeight: 62, charges: 2, maxCharges: 2, label: 'Dry Oak Stick' },
 
-      // Tall Meadow Grass (need 2 for Tent, +5 Box, +10 per Rough Cloth)
-      { id: 'grass_1', kind: 'forage', itemType: 'grass', textureKey: 'grass_tuft', x: 590, y: 485, displayHeight: 96, charges: 2, maxCharges: 2, label: 'Tall Meadow Grass' },
-      { id: 'grass_2', kind: 'forage', itemType: 'grass', textureKey: 'grass_tuft', x: 1045, y: 770, displayHeight: 98, flipX: true, charges: 2, maxCharges: 2, label: 'Tall Meadow Grass' },
+      // Tall Meadow Grass (3 charges x +2 grass = 6 per tuft)
+      { id: 'grass_1', kind: 'forage', itemType: 'grass', textureKey: 'grass_tuft', x: 590, y: 485, displayHeight: 96, charges: 3, maxCharges: 3, label: 'Tall Meadow Grass' },
 
       // Forest Stones
       { id: 'stone_1', kind: 'forage', itemType: 'stone', textureKey: 'stone_cluster', x: 425, y: 620, displayHeight: 64, charges: 2, maxCharges: 2, label: 'Forest Stone' },
@@ -782,9 +778,9 @@ export class ClearingScene implements Scene {
         this.player.x = this.sparrow.x;
         this.player.y = this.sparrow.y;
         this.app.audio.playSparrowChirp();
-        this.showToast('Mounted Maple Leaf! Press [Space] to take off into flight, or [C] to dismount.');
+        this.showToast('Mounted Maple Leaf — [Space] to fly, [C] to hop off.');
       } else {
-        this.showToast('Too far from Maple Leaf — walk closer or press [C] to summon her!');
+        this.summonMapleLeaf();
       }
       return;
     }
@@ -792,22 +788,22 @@ export class ClearingScene implements Scene {
     // Already mounted: toggle flight takeoff / landing!
     if (!this.sparrow.isFlying) {
       if (this.sparrow.energy < 8) {
-        this.showToast('Maple Leaf needs energy! Feed her Golden Grass Seeds [F].');
+        this.showToast('Maple Leaf needs energy! Feed her Golden Grass Seeds.');
         return;
       }
       this.sparrow.isFlying = true;
       this.sparrow.targetAltitude = 145;
       this.app.audio.playWingFlap();
-      this.showToast('Soaring above the clearing! Press [Space] again to land.');
+      this.showToast('Soaring! Press [Space] to land.');
     } else {
       if (!isWalkable(this.player.x, this.player.y, false)) {
-        this.showToast("Can't land here — find solid ground away from the water and big roots!");
+        this.showToast("Can't land here — find solid ground!");
         return;
       }
       this.sparrow.isFlying = false;
       this.sparrow.targetAltitude = 0;
       this.app.audio.playWingFlap();
-      this.showToast('Landed safely on the forest floor. Press [C] to hop off, or [Space] to fly again.');
+      this.showToast('Landed. Press [Space] to fly or [C] to hop off.');
     }
   }
 
@@ -822,7 +818,7 @@ export class ClearingScene implements Scene {
     }
 
     if (this.sparrow.isFlying) {
-      this.showToast('Press [Space] to land before gathering on the forest floor!');
+      this.showToast('Press [Space] to land before gathering!');
       return;
     }
 
@@ -842,22 +838,23 @@ export class ClearingScene implements Scene {
       }
 
       if (nearest.kind === 'forage' && nearest.itemType && nearest.charges > 0) {
-        if (this.inventory.add(nearest.itemType, 1)) {
+        const yieldAmount = nearest.itemType === 'grass' ? 2 : 1;
+        if (this.inventory.add(nearest.itemType, yieldAmount)) {
           nearest.charges--;
           this.app.audio.playGather();
           this.spawnLeafDust(nearest.x, nearest.y);
           const def = ITEMS[nearest.itemType];
-          this.popups.push({ x: nearest.x, y: nearest.y - 38, text: `+1 ${def.name}`, color: '#f8e6b8', life: 1.15, maxLife: 1.15 });
+          this.popups.push({ x: nearest.x, y: nearest.y - 38, text: `+${yieldAmount} ${def.name}`, color: '#f8e6b8', life: 1.15, maxLife: 1.15 });
           const leaves = this.inventory.count('leaf');
           const sticks = this.inventory.count('stick');
           const grass = this.inventory.count('grass');
           if (!this.tentBuilt && sticks >= 5 && leaves >= 8 && grass >= 2) {
-            this.showToast(`Gathered ${def.name}! You have 5 Sticks, 8 Leaves & 2 Grass — open [Tab] to craft your Tent!`);
+            this.showToast('Tent materials ready! Press [Tab] to craft.');
           } else {
-            this.showToast(`Gathered +1 ${def.name}`);
+            this.showToast(`Gathered +${yieldAmount} ${def.name}`);
           }
         } else {
-          this.showToast('Your 10-slot satchel is full!');
+          this.showToast('Satchel is full!');
         }
         return;
       }
@@ -865,7 +862,22 @@ export class ClearingScene implements Scene {
 
     // 3. Talk / inspect nearby points of interest
     const spot = this.findNearestHotspot();
-    if (spot) spot.onInteract();
+    if (spot) {
+      spot.onInteract();
+      return;
+    }
+
+    // 4. Use active hotbar consumable (eat food/tea or feed Maple Leaf)
+    if (activeSlot) {
+      if (activeSlot.id === 'berry' || activeSlot.id === 'mushroom' || activeSlot.id === 'pine_needle') {
+        this.eatFood(activeSlot.id);
+        return;
+      }
+      if (activeSlot.id === 'seed') {
+        this.feedSparrow();
+        return;
+      }
+    }
   }
 
   private handleTentInteriorInteract(): void {

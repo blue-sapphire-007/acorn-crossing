@@ -174,7 +174,7 @@ export function generateZoneSpawns(seed: number = 20261126): SpawnSpec[] {
     if (cell.zone === 'home') continue;
     const isPine = cell.textureKey === 'zone_lake' || cell.textureKey === 'zone_meadow_b';
     const cycle = isPine ? pineCycle : meadowCycle;
-    const forageCount = cell.zone === 'meadow' ? 14 : 8;
+    const forageCount = cell.zone === 'meadow' ? 16 : 9;
     const sceneryCount = cell.zone === 'meadow' ? 3 : 2;
     for (let i = 0; i < forageCount; i++) {
       const itemType = cycle[Math.floor(rnd() * cycle.length)];

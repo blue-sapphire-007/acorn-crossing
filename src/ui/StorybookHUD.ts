@@ -403,8 +403,8 @@ export class StorybookHUD {
   private renderSeasonBanner(ctx: CanvasRenderingContext2D, state: HudState): void {
     const cx = 640;
     const y = 18;
-    const w = 410;
-    const h = 58;
+    const w = 376;
+    const h = 54;
 
     ctx.save();
     ctx.fillStyle = 'rgba(242, 227, 198, 0.94)';
@@ -417,7 +417,7 @@ export class StorybookHUD {
 
     // Hand-drawn Sun / Crescent Moon icon
     const ix = cx - w / 2 + 22;
-    const iy = y + 20;
+    const iy = y + 19;
     ctx.save();
     if (state.isNight) {
       ctx.fillStyle = '#40508c';
@@ -454,7 +454,7 @@ export class StorybookHUD {
     ctx.fillStyle = '#2b1a0e';
     ctx.font = '700 14.5px "Cormorant Garamond", Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`CHAPTER I: FALL  •  DAY ${state.day}/15  •  ${state.phase.toUpperCase()}`, cx + 6, y + 23);
+    ctx.fillText(`FALL  •  DAY ${state.day}/15  •  ${state.phase.toUpperCase()}`, cx + 6, y + 22);
 
     const sticks = this.inventory.count('stick');
     const leaves = this.inventory.count('leaf');
@@ -464,9 +464,9 @@ export class StorybookHUD {
 
     let goalText = `Tent: ${Math.min(5, sticks)}/5 Sticks • ${Math.min(8, leaves)}/8 Leaves • ${Math.min(2, grass)}/2 Grass`;
     if (state.tentBuilt && state.sleepingBagPlaced) {
-      goalText = '✓ Shelter & Sleeping Bag ready! Gather winter supplies.';
+      goalText = '✓ Camp ready! Explore & gather supplies.';
     } else if (state.tentBuilt && hasBagKit) {
-      goalText = 'Enter your Tent [E] and place your Sleeping Bag!';
+      goalText = 'Enter Tent [E] & place Sleeping Bag';
     } else if (state.tentBuilt) {
       goalText = 'Tent pitched! Craft a Sleeping Bag [Tab] to sleep.';
     } else if (hasTentKit) {
@@ -529,12 +529,12 @@ export class StorybookHUD {
     }
 
     // Bag + Craft button
-    this.bagBtnRect = { x: startX + totalW + 20, y, w: 102, h: slotSize };
-    this.drawTrayBtn(ctx, this.bagBtnRect, 'BAG & CRAFT', '[Tab / I]', this.bagOpen);
+    this.bagBtnRect = { x: startX + totalW + 20, y, w: 96, h: slotSize };
+    this.drawTrayBtn(ctx, this.bagBtnRect, 'BAG', '[Tab]', this.bagOpen);
 
-    // Notebook button
-    this.notebookBtnRect = { x: startX + totalW + 130, y, w: 102, h: slotSize };
-    this.drawTrayBtn(ctx, this.notebookBtnRect, 'NOTEBOOK', '[N] • [M] Map', false);
+    // Map & Notes button
+    this.notebookBtnRect = { x: startX + totalW + 124, y, w: 108, h: slotSize };
+    this.drawTrayBtn(ctx, this.notebookBtnRect, 'MAP & NOTES', '[M]', false);
     ctx.restore();
   }
 
@@ -605,9 +605,9 @@ export class StorybookHUD {
   private renderControlsLegend(ctx: CanvasRenderingContext2D, interior: 'none' | 'tent' | 'boot'): void {
     ctx.save();
     const x = 22;
-    const y = 636;
-    const w = 328;
-    const h = 68;
+    const y = 654;
+    const w = 314;
+    const h = 50;
 
     ctx.fillStyle = 'rgba(34, 22, 13, 0.84)';
     ctx.strokeStyle = '#8b6534';
@@ -621,13 +621,11 @@ export class StorybookHUD {
     ctx.font = '600 11px "Lora", Georgia, serif';
     ctx.textAlign = 'left';
     if (interior !== 'none') {
-      ctx.fillText('[WASD] Move   •   [E] Use / Place / Exit', x + 12, y + 22);
-      ctx.fillText('[Tab] Bag & Craft   •   [N] Notebook   •   [M] Map', x + 12, y + 41);
-      ctx.fillText('[Esc] Step Outside', x + 12, y + 59);
+      ctx.fillText('[WASD] Move  •  [E] Use / Place / Exit', x + 12, y + 20);
+      ctx.fillText('[Tab] Bag & Craft  •  [M] Map  •  [Esc] Out', x + 12, y + 38);
     } else {
-      ctx.fillText('[WASD] Move   •   [E] Gather / Enter / Talk', x + 12, y + 21);
-      ctx.fillText('[C] Summon Maple Leaf   •   [Space] Mount & Fly', x + 12, y + 40);
-      ctx.fillText('[R] Eat/Tea  •  [F] Feed  •  [Tab] Bag  •  [N] Notes  •  [M] Map', x + 12, y + 58);
+      ctx.fillText('[WASD] Move  •  [E] Interact / Use  •  [Space] Fly', x + 12, y + 20);
+      ctx.fillText('[Tab] Bag & Craft  •  [M] Map & Notes', x + 12, y + 38);
     }
     ctx.restore();
   }
