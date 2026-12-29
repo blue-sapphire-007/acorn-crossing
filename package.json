@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "node --no-warnings scripts/dev-server.mjs",
     "start": "node --no-warnings scripts/dev-server.mjs",
-    "build": "node --no-warnings scripts/build.mjs"
+    "build": "node --no-warnings scripts/build.mjs",
+    "test": "python3 tests/smoke.py"
   },
   "devDependencies": {
     "typescript": "^5.7.0",
