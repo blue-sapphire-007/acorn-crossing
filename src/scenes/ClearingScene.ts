@@ -321,6 +321,18 @@ export class ClearingScene implements Scene {
   private toastMessage: string = '';
   private toastTimer: number = 0;
   private sceneTime: number = 0;
+  private sleepCooldown: number = 0;
+  private sleepAnim: {
+    timer: number;
+    duration: number;
+    didAdvance: boolean;
+    startX: number;
+    startY: number;
+    bagX: number;
+    bagY: number;
+    newDay: number;
+    newSeason: string;
+  } | null = null;
   private discovered: Set<string> = new Set(['home']);
   private claudLineIndex: number = 0;
   private claudChapter2TipIndex: number = 0;
@@ -1429,9 +1441,43 @@ export class ClearingScene implements Scene {
 
   public update(_time: number, dt: number): void {
     this.sceneTime += dt;
+    if (this.sleepCooldown > 0) this.sleepCooldown = Math.max(0, this.sleepCooldown - dt);
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) this.toastMessage = '';
+    }
+
+    if (this.sleepAnim) {
+      this.app.input.consumeClick();
+      const s = this.sleepAnim;
+      s.timer += dt;
+
+      // Tuck Acorn Explorer smoothly onto the Sleeping Bag before drifting off
+      if (!s.didAdvance) {
+        const moveT = Math.min(1, s.timer / 0.55);
+        const ease = 1 - Math.pow(1 - moveT, 2);
+        this.player.x = s.startX + (s.bagX - s.startX) * ease;
+        this.player.y = s.startY + (s.bagY - s.startY) * ease;
+      }
+
+      if (s.timer >= 1.35 && !s.didAdvance) {
+        s.didAdvance = true;
+        const prevSeason = this.timeSystem.getSeason();
+        this.timeSystem.sleepToNextMorning();
+        this.player.health = this.player.maxHealth;
+        this.player.hunger = Math.max(this.player.hunger, 65);
+        this.sparrow.energy = this.sparrow.maxEnergy;
+        this.app.audio.playCraftSuccess();
+        this.handleDayAdvance(prevSeason, true);
+        s.newDay = this.timeSystem.day;
+        s.newSeason = this.timeSystem.getSeason();
+      }
+
+      if (s.timer >= s.duration) {
+        this.sleepAnim = null;
+        this.sleepCooldown = 0.6;
+      }
+      return;
     }
 
     // [M] Map tab / [N] Notebook (pauses gameplay while open)
@@ -2409,13 +2455,20 @@ export class ClearingScene implements Scene {
   }
 
   private sleepInBag(): void {
-    const prevSeason = this.timeSystem.getSeason();
-    this.timeSystem.sleepToNextMorning();
-    this.player.health = this.player.maxHealth;
-    this.player.hunger = Math.max(this.player.hunger, 65);
-    this.sparrow.energy = this.sparrow.maxEnergy;
-    this.app.audio.playCraftSuccess();
-    this.handleDayAdvance(prevSeason, true);
+    if (this.sleepAnim || this.sleepCooldown > 0) return;
+    const bag = this.getRoomFurniture(this.interior).find((f) => f.kind === 'sleeping_bag');
+    this.sleepAnim = {
+      timer: 0,
+      duration: 2.7,
+      didAdvance: false,
+      startX: this.player.x,
+      startY: this.player.y,
+      bagX: bag ? bag.x : this.player.x,
+      bagY: bag ? bag.y - 18 : this.player.y,
+      newDay: this.timeSystem.day,
+      newSeason: this.timeSystem.getSeason()
+    };
+    this.app.audio.playLeafStep();
   }
 
   private enterInterior(which: 'tent' | 'boot' | 'house'): void {
@@ -3188,6 +3241,107 @@ export class ClearingScene implements Scene {
         time: this.sceneTime
       }
     });
+
+    if (this.sleepAnim) {
+      this.renderSleepOverlay(ctx, w, h);
+    }
+  }
+
+  private renderSleepOverlay(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const s = this.sleepAnim;
+    if (!s) return;
+    const t = s.timer;
+
+    ctx.save();
+
+    // Floating "z Z z" drifting up from Acorn Explorer while tucking in
+    if (t < 1.2) {
+      const zAlpha = Math.min(1, t / 0.25) * (1 - Math.max(0, (t - 0.85) / 0.35));
+      ctx.save();
+      ctx.fillStyle = `rgba(248, 236, 206, ${zAlpha})`;
+      ctx.strokeStyle = `rgba(34, 20, 9, ${zAlpha * 0.85})`;
+      ctx.lineWidth = 3;
+      ctx.textAlign = 'center';
+      const glyphs = [
+        { ch: 'z', delay: 0.05, dx: 18, size: 18 },
+        { ch: 'Z', delay: 0.32, dx: 30, size: 23 },
+        { ch: 'z', delay: 0.58, dx: 20, size: 17 }
+      ];
+      for (const g of glyphs) {
+        const gt = Math.max(0, t - g.delay);
+        if (gt <= 0) continue;
+        const gx = s.bagX + g.dx + Math.sin(gt * 4.5) * 6;
+        const gy = s.bagY - 62 - gt * 42;
+        ctx.font = `700 ${g.size}px "Cormorant Garamond", Georgia, serif`;
+        ctx.strokeText(g.ch, gx, gy);
+        ctx.fillText(g.ch, gx, gy);
+      }
+      ctx.restore();
+    }
+
+    // Smooth night-to-morning curtain
+    let nightAlpha = 0;
+    let goldAlpha = 0;
+    if (t < 1.35) {
+      nightAlpha = Math.min(0.94, Math.pow(t / 1.1, 1.3) * 0.94);
+    } else {
+      const wakeT = (t - 1.35) / (s.duration - 1.35); // 0 -> 1
+      nightAlpha = Math.max(0, (1 - wakeT * 1.45) * 0.94);
+      goldAlpha = Math.sin(Math.min(1, wakeT * 1.15) * Math.PI) * 0.28;
+    }
+
+    if (nightAlpha > 0.01) {
+      ctx.fillStyle = `rgba(14, 13, 28, ${nightAlpha})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+    if (goldAlpha > 0.01) {
+      ctx.fillStyle = `rgba(255, 214, 132, ${goldAlpha})`;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Storybook sleep / wake caption
+    if (t >= 0.45 && t < 1.42) {
+      const msgAlpha = Math.min(1, (t - 0.45) / 0.3) * (t > 1.25 ? Math.max(0, (1.42 - t) / 0.17) : 1);
+      ctx.globalAlpha = msgAlpha;
+      // Crescent moon
+      ctx.fillStyle = '#f2d98d';
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2 - 42, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(14, 13, 28, 0.95)';
+      ctx.beginPath();
+      ctx.arc(w / 2 + 7, h / 2 - 46, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f7e9cb';
+      ctx.font = '700 26px "Cormorant Garamond", Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Resting until morning…', w / 2, h / 2 + 4);
+    } else if (t >= 1.42) {
+      const wakeAlpha = Math.min(1, (t - 1.42) / 0.25) * (t > 2.25 ? Math.max(0, (s.duration - t) / 0.45) : 1);
+      ctx.globalAlpha = wakeAlpha;
+      // Warm rising sun
+      ctx.fillStyle = '#f2b84b';
+      ctx.beginPath();
+      ctx.arc(w / 2, h / 2 - 44, 14, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#fff3d6';
+      ctx.strokeStyle = 'rgba(43, 27, 14, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.font = '700 28px "Cormorant Garamond", Georgia, serif';
+      ctx.textAlign = 'center';
+      const title = `${s.newSeason} • Day ${s.newDay} • Morning`;
+      ctx.strokeText(title, w / 2, h / 2 + 2);
+      ctx.fillText(title, w / 2, h / 2 + 2);
+
+      ctx.font = '600 16px "Lora", Georgia, serif';
+      const sub = 'Rested & Refreshed!';
+      ctx.strokeText(sub, w / 2, h / 2 + 30);
+      ctx.fillText(sub, w / 2, h / 2 + 30);
+    }
+
+    ctx.restore();
   }
 
   private renderOakTreeDoorway(ctx: CanvasRenderingContext2D): void {

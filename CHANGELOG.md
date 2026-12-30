@@ -17,5 +17,6 @@ All notable changes to **Acorn Crossing** should be recorded here to guard again
   - Unified `[Space]` for Maple Leaf (`summon → mount → fly → land`).
   - `[E]` uses active hotbar food/tea/seeds when no world target is nearby.
   - Added hand-drawn satchel & folded map icons to `BAG [Tab]` and `MAP [M]` HUD buttons, condensed the controls legend to 2 lines, and hid background HUD cards when modals (`Bag`, `Woven Basket`, `Shop`, `Mailbox`, `Notebook`) are open.
+  - Added a 2.7s sleep-to-morning animation (`z Z z` drift, moonlit fade, sunrise wake banner) with input lock & post-wake cooldown so pressing `[E]` twice cannot skip an extra day.
 - **World Visuals**: Added animated lake shimmer ripples on Pinecone Lake, natural ferns/leaves along zone seams, `Claud's Rubber Boot` map label spacing, and `Woven Basket` naming consistency.
 - **Test Coverage**: Added `tests/smoke.py` (`npm test`) covering Title → Prologue → Clearing, HUD/modal isolation, `[E]` hotbar use, `[Space]` Maple Leaf mount, Bag/Crafting (`Woven Basket`), and Notebook Map/People directory.
