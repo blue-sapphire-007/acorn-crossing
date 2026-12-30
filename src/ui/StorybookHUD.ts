@@ -988,7 +988,7 @@ export class StorybookHUD {
     ctx.save();
     const x = 22;
     const y = 654;
-    const w = 314;
+    const w = 304;
     const h = 50;
 
     ctx.fillStyle = 'rgba(34, 22, 13, 0.84)';
@@ -1004,10 +1004,10 @@ export class StorybookHUD {
     ctx.textAlign = 'left';
     if (interior !== 'none') {
       ctx.fillText('[WASD] Move  •  [E] Use / Place / Exit', x + 12, y + 20);
-      ctx.fillText('[Tab] Bag & Craft  •  [Q/X] Move/Del  •  [Esc] Out', x + 12, y + 38);
+      ctx.fillText('[Q/X] Move / Remove  •  [Esc] Step Out', x + 12, y + 38);
     } else {
-      ctx.fillText('[WASD] Move  •  [E] Interact / Use  •  [Space] Fly', x + 12, y + 20);
-      ctx.fillText('[Tab] Bag & Craft  •  [M] Map & Notes  •  [Q] Pick Up', x + 12, y + 38);
+      ctx.fillText('[WASD] Move  •  [E] Interact / Use  •  [Q] Pick Up', x + 12, y + 20);
+      ctx.fillText('[Space] Mount / Fly  •  [C] Dismount', x + 12, y + 38);
     }
     ctx.restore();
   }
