@@ -3,7 +3,7 @@ import type { CollageMap, CollageMapState } from './CollageMap.ts';
 import { VILLAGERS } from '../world/Villagers.ts';
 import type { VillagerId } from '../world/Villagers.ts';
 
-export type NotebookTab = 'map' | 'people' | 'pets' | 'money';
+export type NotebookTab = 'map' | 'people' | 'pets' | 'money' | 'controls';
 
 export interface NotebookState {
   coins: number;
@@ -39,10 +39,11 @@ export class NotebookModal {
   private readonly map: CollageMap;
 
   private readonly tabRects: { tab: NotebookTab; label: string; x: number; y: number; w: number; h: number }[] = [
-    { tab: 'people', label: 'People', x: 245, y: 24, w: 155, h: 40 },
-    { tab: 'pets', label: 'Pets', x: 412, y: 24, w: 155, h: 40 },
-    { tab: 'money', label: 'Purse', x: 579, y: 24, w: 155, h: 40 },
-    { tab: 'map', label: 'Map [M]', x: 746, y: 24, w: 155, h: 40 }
+    { tab: 'people', label: 'People', x: 215, y: 24, w: 142, h: 40 },
+    { tab: 'pets', label: 'Pets', x: 367, y: 24, w: 142, h: 40 },
+    { tab: 'money', label: 'Purse', x: 519, y: 24, w: 142, h: 40 },
+    { tab: 'map', label: 'Map [M]', x: 671, y: 24, w: 142, h: 40 },
+    { tab: 'controls', label: 'Controls', x: 823, y: 24, w: 142, h: 40 }
   ];
   private readonly closeRect = { x: 1005, y: 24, w: 36, h: 36 };
   private readonly prevPageRect = { x: 240, y: 598, w: 130, h: 34 };
@@ -157,6 +158,7 @@ export class NotebookModal {
     if (this.activeTab === 'people') this.renderPeople(ctx, bx, by, s);
     else if (this.activeTab === 'pets') this.renderPets(ctx, bx, by, s);
     else if (this.activeTab === 'money') this.renderMoney(ctx, bx, by, s);
+    else if (this.activeTab === 'controls') this.renderControls(ctx, bx, by);
 
     ctx.restore();
     this.renderTabs(ctx);
@@ -518,5 +520,71 @@ export class NotebookModal {
     for (let i = 0; i < lines.length; i++) {
       ctx.fillText(lines[i], x + 115, y + 66 + i * 24);
     }
+  }
+
+  private renderControls(ctx: CanvasRenderingContext2D, bx: number, by: number): void {
+    const drawKeyList = (
+      x: number,
+      title: string,
+      entries: { key: string; desc: string }[]
+    ) => {
+      ctx.fillStyle = '#2b1a0e';
+      ctx.font = `700 22px ${HAND_FONT}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(title, x, by + 48);
+
+      let y = by + 84;
+      for (const item of entries) {
+        // Key badge
+        ctx.font = '700 12.5px "Lora", Georgia, serif';
+        const kw = Math.max(54, ctx.measureText(item.key).width + 18);
+        ctx.fillStyle = '#e4cfa7';
+        ctx.strokeStyle = '#3a2412';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(x, y - 16, kw, 25, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#2b1a0e';
+        ctx.textAlign = 'center';
+        ctx.fillText(item.key, x + kw / 2, y + 1);
+
+        ctx.font = `14px ${HAND_FONT}`;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#3a2412';
+        ctx.fillText(item.desc, x + kw + 12, y + 1);
+        y += 40;
+      }
+    };
+
+    drawKeyList(bx + 32, 'Controls: Moving & Items', [
+      { key: 'WASD', desc: 'Walk or fly (Arrows also work)' },
+      { key: 'E', desc: 'Gather, talk, enter, sleep, place kit' },
+      { key: '1 – 5', desc: 'Select hotbar slot (press again to use)' },
+      { key: 'R', desc: 'Eat food or sip Pine Tea' },
+      { key: 'F', desc: 'Feed Maple Leaf (Golden Seeds)' },
+      { key: 'Tab / I', desc: 'Open Satchel & Crafting' },
+      { key: 'Shift+Click', desc: 'Swap satchel / hotbar slots' }
+    ]);
+
+    drawKeyList(bx + 462, 'Companion & Shelter', [
+      { key: 'Space', desc: 'Summon, mount, fly, or land Maple Leaf' },
+      { key: 'C', desc: 'Summon or dismount Maple Leaf' },
+      { key: 'Q', desc: 'Pick up placed Tent, Box, or Campfire' },
+      { key: 'X', desc: 'Destroy placed item (press 2x)' },
+      { key: 'M', desc: 'Open Collage Map' },
+      { key: 'N', desc: "Open Explorer's Notebook" },
+      { key: 'Esc', desc: 'Close menu or step outside' }
+    ]);
+
+    ctx.fillStyle = '#6e471b';
+    ctx.font = `italic 13px ${HAND_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      'Touchscreen: use the left thumbstick to move and right-side buttons to act.',
+      bx + 435,
+      by + 530
+    );
   }
 }

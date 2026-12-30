@@ -1548,11 +1548,41 @@ export class ClearingScene implements Scene {
       return;
     }
 
-    // Hotbar 1-5 selection
+    // Hotbar 1-5 selection (press once to select, press again while active to use/place)
     for (let i = 1; i <= 5; i++) {
       if (this.app.input.wasPressed(`Digit${i}`)) {
-        this.inventory.activeHotbarIndex = i - 1;
-        this.hud.selectedBagSlot = i - 1;
+        const idx = i - 1;
+        const alreadyActive = this.inventory.activeHotbarIndex === idx;
+        this.inventory.activeHotbarIndex = idx;
+        this.hud.selectedBagSlot = idx;
+        const slot = this.inventory.slots[idx];
+        const modalOpen = this.hud.bagOpen || !!this.hud.activeStorage || this.hud.shopOpen || this.hud.mailboxOpen;
+        if (slot && !modalOpen) {
+          if (alreadyActive) {
+            if (
+              slot.id === 'berry' ||
+              slot.id === 'mushroom' ||
+              slot.id === 'pine_needle' ||
+              slot.id === 'grilled_mushroom' ||
+              slot.id === 'berry_stew'
+            ) {
+              this.eatFood(slot.id);
+            } else if (slot.id === 'seed') {
+              this.feedSparrow();
+            } else if (
+              slot.id === 'tent_kit' ||
+              slot.id === 'campfire' ||
+              slot.id === 'mailbox' ||
+              slot.id === 'sleeping_bag' ||
+              slot.id === 'storage_box' ||
+              slot.id === 'big_box'
+            ) {
+              this.tryPlaceItem(slot.id);
+            }
+          } else {
+            this.showToast(`Selected ${ITEMS[slot.id].name} — press [${i}] again to use`, 1.8);
+          }
+        }
       }
     }
 
@@ -2197,24 +2227,6 @@ export class ClearingScene implements Scene {
     if (spot) {
       spot.onInteract();
       return;
-    }
-
-    // 4. Use active hotbar consumable (eat food/tea or feed Maple Leaf)
-    if (activeSlot) {
-      if (
-        activeSlot.id === 'berry' ||
-        activeSlot.id === 'mushroom' ||
-        activeSlot.id === 'pine_needle' ||
-        activeSlot.id === 'grilled_mushroom' ||
-        activeSlot.id === 'berry_stew'
-      ) {
-        this.eatFood(activeSlot.id);
-        return;
-      }
-      if (activeSlot.id === 'seed') {
-        this.feedSparrow();
-        return;
-      }
     }
   }
 

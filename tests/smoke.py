@@ -93,10 +93,15 @@ def main():
             page.wait_for_timeout(350)
             if SHOT_DIR:
                 page.screenshot(path=os.path.join(SHOT_DIR, '06_map_modal.png'))
-            page.mouse.click(320, 44)  # People tab
+            page.mouse.click(286, 44)  # People tab
             page.wait_for_timeout(300)
             if SHOT_DIR:
                 page.screenshot(path=os.path.join(SHOT_DIR, '07_people_directory.png'))
+
+            page.mouse.click(894, 44)  # Controls tab
+            page.wait_for_timeout(300)
+            if SHOT_DIR:
+                page.screenshot(path=os.path.join(SHOT_DIR, '08_controls_tab.png'))
 
             browser.close()
     finally:
