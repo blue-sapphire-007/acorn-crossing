@@ -105,6 +105,9 @@ export class GameApp {
     this.canvas = canvas;
     this.canvas.width = this.width;
     this.canvas.height = this.height;
+    this.canvas.tabIndex = 0;
+    this.canvas.style.outline = 'none';
+    this.canvas.focus({ preventScroll: true });
 
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) {
