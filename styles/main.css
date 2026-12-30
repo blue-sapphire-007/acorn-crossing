@@ -14,6 +14,9 @@ body {
   overflow: hidden;
   background-color: #140d07;
   font-family: 'Lora', Georgia, serif;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
 }
 
 #viewport-shell {
@@ -23,6 +26,7 @@ body {
   align-items: center;
   justify-content: center;
   background: radial-gradient(circle at center, #26190e 0%, #110b06 100%);
+  touch-action: none;
 }
 
 #game-canvas {
@@ -30,4 +34,5 @@ body {
   box-shadow: 0 18px 54px rgba(0, 0, 0, 0.78), 0 0 0 2px #3b2716;
   border-radius: 4px;
   cursor: pointer;
+  touch-action: none;
 }

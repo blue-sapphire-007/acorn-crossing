@@ -81,6 +81,7 @@ export interface HudState {
   isNight: boolean;
   interior: 'none' | 'tent' | 'boot' | 'house';
   notebookOpen: boolean;
+  touchMode?: boolean;
   chapter2RecipesUnlocked: boolean;
   twigRecipeUnlocked: boolean;
   thorneRecipeUnlocked: boolean;
@@ -487,8 +488,10 @@ export class StorybookHUD {
         this.renderPromptBanner(ctx, activeMsg, !!state.toastMessage);
       }
 
-      // 6. Controls whisper strip bottom-left
-      this.renderControlsLegend(ctx, state.interior);
+      // 6. Controls whisper strip bottom-left (hidden on touch devices where virtual joystick sits)
+      if (!state.touchMode) {
+        this.renderControlsLegend(ctx, state.interior);
+      }
     }
 
     // 7. Full 10-Slot Bag & Crafting Journal Modal

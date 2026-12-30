@@ -9,6 +9,7 @@ import type { MailboxLetterView, PlaceableItemId, ShopOffer } from '../ui/Storyb
 import { FogOfWar } from '../systems/FogOfWar.ts';
 import { CollageMap } from '../ui/CollageMap.ts';
 import { NotebookModal } from '../ui/NotebookModal.ts';
+import { TouchControls } from '../ui/TouchControls.ts';
 import { TimeSystem } from '../systems/TimeSystem.ts';
 import type { Season } from '../systems/TimeSystem.ts';
 import { WORLD_W, WORLD_H, CELL_W, CELL_H, LANDMARKS, POINTS, VILLAGER_HOUSES, WorldBackground, isWalkable, pointInBlocker, generateZoneSpawns, seededRandom } from '../world/WorldLayout.ts';
@@ -321,6 +322,7 @@ export class ClearingScene implements Scene {
   private toastMessage: string = '';
   private toastTimer: number = 0;
   private sceneTime: number = 0;
+  private touchControls!: TouchControls;
   private sleepCooldown: number = 0;
   private sleepAnim: {
     timer: number;
@@ -388,6 +390,7 @@ export class ClearingScene implements Scene {
     this.fog = new FogOfWar();
     this.map = new CollageMap(this.app);
     this.notebook = new NotebookModal(this.app, this.map);
+    this.touchControls = new TouchControls(this.app.canvas);
     this.timeSystem = new TimeSystem();
 
     this.tentBuilt = false;
@@ -1785,10 +1788,13 @@ export class ClearingScene implements Scene {
     if (this.app.input.isDown('KeyA') || this.app.input.isDown('ArrowLeft')) dx -= 1;
     if (this.app.input.isDown('KeyD') || this.app.input.isDown('ArrowRight')) dx += 1;
 
-    if (dx !== 0 && dy !== 0) {
-      const inv = 1 / Math.sqrt(2);
-      dx *= inv;
-      dy *= inv;
+    dx += this.touchControls.joyX;
+    dy += this.touchControls.joyY;
+
+    const mag = Math.hypot(dx, dy);
+    if (mag > 1) {
+      dx /= mag;
+      dy /= mag;
     }
 
     const baseSpeed = this.sparrow.isFlying ? 310 : this.sparrow.isMounted ? 215 : 175;
@@ -3191,6 +3197,7 @@ export class ClearingScene implements Scene {
       isNight: this.timeSystem.isNight(),
       interior: this.interior,
       notebookOpen: this.notebook.open,
+      touchMode: this.touchControls.enabled,
       chapter2RecipesUnlocked: this.chapter2RecipesUnlocked,
       twigRecipeUnlocked: this.twigRecipeUnlocked,
       thorneRecipeUnlocked: this.thorneRecipeUnlocked,
@@ -3241,6 +3248,69 @@ export class ClearingScene implements Scene {
         time: this.sceneTime
       }
     });
+
+    const modalOpen =
+      this.hud.bagOpen ||
+      !!this.hud.activeStorage ||
+      this.hud.shopOpen ||
+      this.hud.mailboxOpen ||
+      this.notebook.open ||
+      !!this.sleepAnim;
+
+    if (!modalOpen && this.touchControls.enabled) {
+      const near = this.interior === 'none' ? this.findNearestInteractable() : null;
+      const spot = this.interior === 'none' ? this.findNearestHotspot() : null;
+      const nearF = (this.interior === 'tent' || this.interior === 'house') ? this.findNearestPlacedFurniture(122) : null;
+      const activeSlot = this.inventory.getActiveSlot();
+      let primaryLabel = 'ACT';
+      if (this.interior !== 'none') {
+        const exitX = this.interior === 'house' ? 755 : 640;
+        const exitY = this.interior === 'tent' ? 540 : 595;
+        const exitR = this.interior === 'tent' ? 70 : this.interior === 'house' ? 78 : 75;
+        if (Math.hypot(this.player.x - exitX, this.player.y - exitY) < exitR) primaryLabel = 'EXIT';
+        else if (nearF?.kind === 'sleeping_bag') primaryLabel = 'SLEEP';
+        else if (nearF) primaryLabel = 'OPEN';
+        else if (activeSlot && (activeSlot.id === 'sleeping_bag' || activeSlot.id === 'storage_box' || activeSlot.id === 'big_box')) primaryLabel = 'PLACE';
+        else if (this.interior === 'boot') primaryLabel = 'TALK';
+      } else {
+        if (activeSlot && (activeSlot.id === 'tent_kit' || activeSlot.id === 'campfire' || activeSlot.id === 'mailbox')) primaryLabel = 'PLACE';
+        else if (near?.kind === 'tent') primaryLabel = 'ENTER';
+        else if (near?.kind === 'forage') primaryLabel = 'GATHER';
+        else if (near?.kind === 'campfire') primaryLabel = 'COOK';
+        else if (spot?.id === 'boot_door' || spot?.id === 'oak_tree_base') primaryLabel = 'ENTER';
+        else if (spot?.id === 'mailbox') primaryLabel = 'MAIL';
+        else if (spot) primaryLabel = 'TALK';
+        else if (activeSlot && (activeSlot.id === 'berry' || activeSlot.id === 'mushroom' || activeSlot.id === 'pine_needle' || activeSlot.id === 'grilled_mushroom' || activeSlot.id === 'berry_stew')) primaryLabel = 'EAT';
+        else if (activeSlot?.id === 'seed') primaryLabel = 'FEED';
+      }
+
+      const showMoveDelete =
+        this.interior === 'tent' || this.interior === 'house'
+          ? !!nearF
+          : near?.kind === 'tent' || near?.kind === 'campfire' || spot?.id === 'mailbox';
+
+      const sparrowDist = Math.hypot(this.sparrow.x - this.player.x, this.sparrow.y - this.player.y);
+      this.touchControls.render(
+        ctx,
+        {
+          interior: this.interior,
+          isMounted: this.sparrow.isMounted,
+          isFlying: this.sparrow.isFlying,
+          sparrowNear: sparrowDist <= 145,
+          primaryLabel,
+          showMoveDelete
+        },
+        {
+          onInteract: () => this.handleInteract(),
+          onMountOrFly: () => this.handleSpacebarMountOrFly(),
+          onDismount: () => this.summonMapleLeaf(),
+          onPickUp: () => this.handlePickUpPlaced(),
+          onDestroy: () => this.handleDestroyPlaced()
+        }
+      );
+    } else {
+      this.touchControls.clearButtons();
+    }
 
     if (this.sleepAnim) {
       this.renderSleepOverlay(ctx, w, h);
